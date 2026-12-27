@@ -8,7 +8,7 @@ Run from this directory:
 
     lean -o Equipartition.olean Equipartition.lean
     LEAN_PATH=. lean Improved.lean
-    LEAN_PATH=. lean Additive.lean
+    LEAN_PATH=. lean -o Additive.olean Additive.lean
     LEAN_PATH=. lean IntegerRange.lean
     LEAN_PATH=. lean FlowBounds.lean
 
@@ -19,7 +19,8 @@ Run from this directory:
   actual association-list compression preserves attainable witnesses and
   dominates all discarded states. The table has unique keys, and
   optimum_correct proves that any returned minimum is attained and no
-  partition has a smaller cost. Works for any nonnegative integer component
+  partition has a smaller cost. The closed_components theorem also connects
+  the objective to the sum of the individual component penalties. Works for any nonnegative integer component
   penalty, including scaled absolute and squared deviation.
 * IntegerRange: exact integer window decision, binary search on widths,
   and a separate, linear-in-W two-pointer sweep with soundness, completeness,
