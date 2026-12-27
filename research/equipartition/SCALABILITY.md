@@ -38,6 +38,16 @@ and the wide-query lemmas, not the complete optimized Python traceback.
 For max deviation, start with the scaled largest vertex weight as the
 upper trial, growing only if needed, rather than immediately probing
 huge windows from total W. A lower bound is max(0,w_max-A).
+For large q or a heavy vertex, optionally compute the greedy extreme
+bounds first, use their partitions as incumbents, and search outward
+from the rigorous lower bound before bisecting. Only two residues
+modulo q can occur on the q-scaled deviation lattice, so skip all
+other lattice points (Scalability.deviation_residue). This heuristic
+choice of when to precompute both greedy bounds is not a public API.
+If M>=2A, max deviation is exactly minmax: its witness has no negative
+deviation above M-A, and any partition has a part >=M.
+Scalability.heavy_minmax_upper/lower check the inequalities.
+Windows with L=0 or U>=W use the corresponding existing greedy oracle.
 
 Preprocessing O(n); a probe on s skeleton vertices uses
 O(s q log(q+1)) arithmetic/comparisons with sorting (the prior proof
@@ -227,8 +237,8 @@ No sorry/admit/custom axioms. Tests:
     python benchmark_compact.py 1000 100
     python benchmark_compact.py 3162 100 --all
 
-The optimized tests include 7,321 window/range comparisons and 72,800
-additive/envelope comparisons (10,800 whole-partition comparisons,
+The optimized tests include 7,321 window/range comparisons and 73,040
+additive/envelope comparisons (11,040 whole-partition comparisons,
 62,000 individual continuation checks), including rational range and
 approximation guarantees and a published range counterexample.
 The Python programs are tested, not machine-verified in full.
@@ -276,3 +286,10 @@ D4-neighbor tree, the new L1 shortcut completed in 32.04s, with
 15,620 skeleton vertices, peak table 12,467 states and 14.16M
 transitions. The same shortcut reduced 1M D8 dictionary L1 to 1.47s.
 These are one-off actual timings, not statistical performance estimates.
+
+A 1M-cell D8 stress run with q=1000 took 12.63s for exact max deviation
+after greedy bounds and residue-lattice search were added (146.5 MiB
+peak RSS). The prior version took 29.38s; the original broad search
+did not complete under 60s. The other exact objectives at q=1000 have
+not been timed to completion. The table above uses the code version
+immediately before this final search improvement.
