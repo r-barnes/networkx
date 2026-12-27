@@ -20,8 +20,14 @@ def _weight(w):
     """Validate a single weight; integers become exact Python ints."""
     if isinstance(w, numbers.Integral):
         w = int(w)  # fixed-width (e.g. numpy) integers could overflow
-    if not 0 <= w < math.inf:
-        raise nx.NetworkXError(f"weights must be finite and nonnegative, got {w!r}")
+    try:
+        valid = 0 <= w < math.inf
+    except (TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise nx.NetworkXError(
+            f"weights must be finite and nonnegative real numbers, got {w!r}"
+        )
     return w
 
 
@@ -44,14 +50,14 @@ def _rooted_weights(T, node_weight, edge_weight, weight_function):
     use_edges = weight_function != "vertex_weight_sum"
     root = nx.utils.arbitrary_element(T)
     parent = {v: u for u, v in nx.bfs_edges(T, root)}
-    if use_nodes:
+    if use_nodes and node_weight is not None:
         node_w = {v: _weight(d.get(node_weight, 1)) for v, d in T.nodes(data=True)}
     else:
-        node_w = dict.fromkeys(T, 0)
-    if use_edges:
+        node_w = dict.fromkeys(T, 1 if use_nodes else 0)
+    if use_edges and edge_weight is not None:
         edge_w = {v: _weight(T[v][u].get(edge_weight, 1)) for v, u in parent.items()}
     else:
-        edge_w = dict.fromkeys(parent, 0)
+        edge_w = dict.fromkeys(parent, 1 if use_edges else 0)
     weights = itertools.chain(node_w.values(), edge_w.values())
     if not all(isinstance(w, int) for w in weights):
         # Keep mixed inputs on a single arithmetic scale for bisection.
@@ -190,8 +196,8 @@ def min_max_tree_partition(
 
     NetworkXError
         If `q` is not an integer between 1 and ``len(T)``, `weight_function`
-        is not recognized, a weight is negative or nonfinite, or a
-        floating-point weight sum overflows.
+        is not recognized, a weight is not a finite nonnegative real number,
+        or a floating-point weight sum overflows.
 
     See Also
     --------
@@ -342,8 +348,8 @@ def max_min_tree_partition(
 
     NetworkXError
         If `q` is not an integer between 1 and ``len(T)``, `weight_function`
-        is not recognized, a weight is negative or nonfinite, or a
-        floating-point weight sum overflows.
+        is not recognized, a weight is not a finite nonnegative real number,
+        or a floating-point weight sum overflows.
 
     See Also
     --------
@@ -353,8 +359,9 @@ def max_min_tree_partition(
     -----
     The optimal weight is found by bisection, using the greedy algorithm of
     Perl and Schach [1]_ to test each candidate weight.  The running time is
-    $O(B n)$, where $n$ is the number of nodes and $B$ is the number
-    of candidates tested.  $B$ is $O(\log(W / \delta))$, where $W$ is the
+    $O(B n + q \log q)$, where $n$ is the number of nodes and $B$ is the
+    number of candidates tested. Sorting the $q$ parts takes $O(q \log q)$.
+    $B$ is $O(\log(W / \delta))$, where $W$ is the
     weight of the whole tree and $\delta$ is the smallest difference between
     the weights of two connected subtrees.  For integer weights
     $\delta \geq 1$, so $B$ is $O(\log W)$.

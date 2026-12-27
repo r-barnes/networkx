@@ -116,7 +116,7 @@ class TestValidation:
         with pytest.raises(nx.NetworkXError, match="weight_function"):
             func(nx.path_graph(4), 2, weight_function="diameter")
 
-    @pytest.mark.parametrize("bad", [-1, -0.5, math.inf, math.nan])
+    @pytest.mark.parametrize("bad", [-1, -0.5, math.inf, math.nan, None, "2", 1j, []])
     def test_bad_weight(self, func, worst, best, bad):
         G = nx.path_graph(4)
         G.nodes[1]["weight"] = bad
@@ -248,6 +248,9 @@ def test_weight_functions(func, worst, best, kwargs, expected):
     G = nx.path_graph(6)
     nx.set_node_attributes(G, dict(enumerate([1, 1, 1, 1, 1, 20])), "size")
     nx.set_edge_attributes(G, dict(zip(G.edges, [9, 3, 3, 3, 3])), "length")
+    # None selects unit weights even when it is also an attribute key.
+    G.nodes[5][None] = -1
+    G.edges[0, 1][None] = -1
     parts = func(G, 2, **{"node_weight": "size", "edge_weight": "length"} | kwargs)
     assert sorted(map(sorted, parts)) == expected
 
