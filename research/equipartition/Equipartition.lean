@@ -328,4 +328,404 @@ theorem coalesce_correct {h : Int} (hh : 0 ≤ h) (a : Span) (ss : List Span) :
       · exact union_congr (weq_refl h a.mem) (ih b)
     · exact union_congr (weq_refl h a.mem) (ih b)
 
+theorem denote_iff (ss : List Span) (x : Int) :
+    denote ss x ↔ ∃ s, s ∈ ss ∧ s.mem x := by
+  induction ss with
+  | nil => simp [denote]
+  | cons a as ih =>
+    simp only [denote, union, List.mem_cons]
+    constructor
+    · intro H
+      rcases H with H | H
+      · exact ⟨a,Or.inl rfl,H⟩
+      · obtain ⟨s,hs,hx⟩ := ih.mp H
+        exact ⟨s,Or.inr hs,hx⟩
+    · rintro ⟨s,hs,hx⟩
+      rcases hs with hs | hs
+      · subst s
+        exact Or.inl hx
+      · exact Or.inr (ih.mpr ⟨s,hs,hx⟩)
+
+def sumLists (P C : List Span) : List Span :=
+  P.flatMap (fun a => C.map (fun b => a.plus b))
+
+theorem sumLists_correct (P C : List Span) (z : Int) :
+    denote (sumLists P C) z ↔ sumset (denote P) (denote C) z := by
+  rw [denote_iff]
+  constructor
+  · rintro ⟨s,hs,hz⟩
+    simp only [sumLists, List.mem_flatMap, List.mem_map] at hs
+    obtain ⟨a,ha,b,hb,he⟩ := hs
+    subst s
+    obtain ⟨x,y,hx,hy,hxy⟩ := (span_sum a.valid b.valid z).mpr hz
+    exact ⟨x,y,(denote_iff P x).mpr ⟨a,ha,hx⟩,
+      (denote_iff C y).mpr ⟨b,hb,hy⟩,hxy⟩
+  · rintro ⟨x,y,hx,hy,hz⟩
+    obtain ⟨a,ha,hxa⟩ := (denote_iff P x).mp hx
+    obtain ⟨b,hb,hyb⟩ := (denote_iff C y).mp hy
+    refine ⟨a.plus b, ?_, (span_sum a.valid b.valid z).mp ⟨x,y,hxa,hyb,hz⟩⟩
+    simp only [sumLists,List.mem_flatMap,List.mem_map]
+    exact ⟨a,ha,b,hb,rfl⟩
+
+def listHits (L U : Int) (S : List Span) : Bool :=
+  S.any (fun a => decide (L ≤ a.hi ∧ a.lo ≤ U))
+
+theorem listHits_correct {L U : Int} (h : L ≤ U) (S : List Span) :
+    listHits L U S = true ↔ hits (U-L) (denote S) L := by
+  simp only [listHits,List.any_eq_true,decide_eq_true_eq]
+  constructor
+  · rintro ⟨s,hs,h₁,h₂⟩
+    obtain ⟨x,hx,hl,hu⟩ := (span_hits (h := U-L) (a := L) (by omega) s.valid).mpr
+      ⟨h₁,by omega⟩
+    exact ⟨x,(denote_iff S x).mpr ⟨s,hs,hx⟩,hl,hu⟩
+  · rintro ⟨x,hx,hl,hu⟩
+    obtain ⟨s,hs,hm⟩ := (denote_iff S x).mp hx
+    obtain ⟨h₁,h₂⟩ := (span_hits (h := U-L) (a := L) (by omega) s.valid).mp
+      ⟨x,hm,hl,hu⟩
+    exact ⟨s,hs,h₁,by omega⟩
+
+-- Sort/merge candidate intervals. Sorting preserves membership.
+def compressSorted (h : Int) (ss : List Span) : List Span :=
+  match ss with
+  | [] => []
+  | a :: as => coalesce h a as
+
+def compress (h : Int) (ss : List Span) : List Span :=
+  compressSorted h (ss.mergeSort (fun a b => decide (a.lo ≤ b.lo)))
+
+theorem compress_correct {h : Int} (hh : 0 ≤ h) (ss : List Span) :
+    WEq h (denote ss) (denote (compress h ss)) := by
+  let sorted := ss.mergeSort (fun a b => decide (a.lo ≤ b.lo))
+  have he : ∀ x, denote ss x ↔ denote sorted x := by
+    intro x
+    rw [denote_iff,denote_iff]
+    simp [sorted, List.mem_mergeSort]
+  have hwe : WEq h (denote ss) (denote sorted) := by
+    intro a
+    constructor
+    · rintro ⟨x,hx,hl,hu⟩
+      exact ⟨x,(he x).mp hx,hl,hu⟩
+    · rintro ⟨x,hx,hl,hu⟩
+      exact ⟨x,(he x).mpr hx,hl,hu⟩
+  apply weq_trans hwe
+  unfold compress
+  change WEq h (denote sorted) (denote (compressSorted h sorted))
+  cases sorted with
+  | nil => exact weq_refl h (denote [])
+  | cons a as => exact coalesce_correct hh a as
+
+def candidates (L U : Int) (P C : Nat → List Span) (k : Nat) : List Span :=
+  (List.range (k+1)).flatMap fun i =>
+    (List.range (k+1)).flatMap fun j =>
+      (if k = i+j then sumLists (P i) (C j) else []) ++
+      (if k = i+j+1 ∧ listHits L U (C j) = true then P i else [])
+
+theorem candidates_correct {L U : Int} (hw : L ≤ U)
+    (P C : Nat → List Span) (k : Nat) (z : Int) :
+    denote (candidates L U P C k) z ↔
+      foldStep L U (fun i => denote (P i)) (fun j => denote (C j)) k z := by
+  rw [denote_iff]
+  constructor
+  · rintro ⟨s,hs,hz⟩
+    simp only [candidates,List.mem_flatMap,List.mem_range,List.mem_append] at hs
+    obtain ⟨i,hi,j,hj,hs⟩ := hs
+    rcases hs with hs | hs
+    · split at hs
+      · rename_i hk
+        exact Or.inl ⟨i,j,hk,(sumLists_correct (P i) (C j) z).mp
+          ((denote_iff _ z).mpr ⟨s,hs,hz⟩)⟩
+      · contradiction
+    · split at hs
+      · rename_i hk
+        exact Or.inr ⟨i,j,hk.1,(denote_iff _ z).mpr ⟨s,hs,hz⟩,
+          (listHits_correct hw (C j)).mp hk.2⟩
+      · contradiction
+  · intro H
+    rcases H with ⟨i,j,hk,hz⟩ | ⟨i,j,hk,hz,hc⟩
+    · obtain ⟨s,hs,hm⟩ := (denote_iff _ z).mp
+        ((sumLists_correct (P i) (C j) z).mpr hz)
+      refine ⟨s,?_,hm⟩
+      simp only [candidates,List.mem_flatMap,List.mem_range,List.mem_append]
+      exact ⟨i,by omega,j,by omega,Or.inl (by simp [hk,hs])⟩
+    · obtain ⟨s,hs,hm⟩ := (denote_iff _ z).mp hz
+      refine ⟨s,?_,hm⟩
+      simp only [candidates,List.mem_flatMap,List.mem_range,List.mem_append]
+      have ht := (listHits_correct hw (C j)).mpr hc
+      exact ⟨i,by omega,j,by omega,Or.inr (by simp [hk,ht,hs])⟩
+
+def table (L U : Int) (q : Nat) : FoldTree → List (List Span)
+  | .leaf w => List.ofFn (fun i : Fin q =>
+    if i.val = 0 then [⟨w,w,by omega⟩] else [])
+  | .attach p c =>
+    let P := table L U q p
+    let C := table L U q c
+    List.ofFn (fun i : Fin q => compress (U-L)
+      (candidates L U (fun j => P[j]?.getD []) (fun j => C[j]?.getD []) i.val))
+
+def state (L U : Int) (q : Nat) (t : FoldTree) (k : Nat) : Weights :=
+  denote ((table L U q t)[k]?.getD [])
+
+theorem table_length (L U : Int) (q : Nat) (t : FoldTree) :
+    (table L U q t).length = q := by
+  cases t <;> simp [table]
+
+theorem table_correct {L U : Int} (hw : L ≤ U) (q : Nat) (t : FoldTree)
+    (k : Nat) (hk : k < q) :
+    WEq (U-L) (Attain L U t k) (state L U q t k) := by
+  induction t generalizing k with
+  | leaf w =>
+    have hval : (table L U q (.leaf w))[k]?.getD [] =
+        (if k = 0 then [⟨w,w,by omega⟩] else []) := by
+      simp [table, hk]
+    unfold state
+    rw [hval]
+    intro a
+    constructor
+    · rintro ⟨x,hx,hl,hu⟩
+      cases hx
+      exact ⟨w,by simp [denote,union,Span.mem,span],hl,hu⟩
+    · rintro ⟨x,hx,hl,hu⟩
+      split at hx
+      · rename_i hk0
+        subst k
+        have hxw : x = w := by
+          simp [denote,union,Span.mem,span] at hx
+          omega
+        subst x
+        exact ⟨w,Attain.leaf w,hl,hu⟩
+      · exact False.elim hx
+  | attach p c ip ic =>
+    have hv : (table L U q (.attach p c))[k]?.getD [] =
+        compress (U-L) (candidates L U
+          (fun i => (table L U q p)[i]?.getD [])
+          (fun j => (table L U q c)[j]?.getD []) k) := by
+      simp [table, hk]
+    unfold state
+    rw [hv]
+    apply weq_trans _ (compress_correct (by omega) _)
+    intro a
+    constructor
+    · rintro ⟨x,hx,hl,hu⟩
+      rcases attach_iff.mp hx with ⟨i,j,hkij,x',y,hp,hc,hxy⟩ |
+        ⟨i,j,hkij,hp,y,hc,hyl,hyu⟩
+      · obtain ⟨z,hz,hzl,hzu⟩ :=
+          (sum_congr (ip i (by omega)) (ic j (by omega)) a).mp
+          ⟨x,⟨x',y,hp,hc,hxy⟩,hl,hu⟩
+        exact ⟨z,(candidates_correct hw _ _ k z).mpr
+          (Or.inl ⟨i,j,hkij,hz⟩),hzl,hzu⟩
+      · obtain ⟨z,hz,hzl,hzu⟩ := (ip i (by omega) a).mp ⟨x,hp,hl,hu⟩
+        have hc' := (ic j (by omega) L).mp ⟨y,hc,hyl,hyu⟩
+        exact ⟨z,(candidates_correct hw _ _ k z).mpr
+          (Or.inr ⟨i,j,hkij,hz,hc'⟩),hzl,hzu⟩
+    · rintro ⟨x,hx,hl,hu⟩
+      rcases (candidates_correct hw _ _ k x).mp hx with ⟨i,j,hkij,hz⟩ |
+        ⟨i,j,hkij,hz,hc⟩
+      · obtain ⟨z,hz',hzl,hzu⟩ :=
+          (sum_congr (ip i (by omega)) (ic j (by omega)) a).mpr ⟨x,hz,hl,hu⟩
+        exact ⟨z,attach_iff.mpr (Or.inl ⟨i,j,hkij,hz'⟩),hzl,hzu⟩
+      · obtain ⟨z,hz',hzl,hzu⟩ := (ip i (by omega) a).mpr ⟨x,hz,hl,hu⟩
+        have hc' := (ic j (by omega) L).mpr hc
+        exact ⟨z,attach_iff.mpr (Or.inr ⟨i,j,hkij,hz',hc'⟩),hzl,hzu⟩
+
+def feasible (L U : Int) (q : Nat) (t : FoldTree) : Bool :=
+  if q = 0 then false else listHits L U ((table L U q t)[q-1]?.getD [])
+
+theorem feasible_correct {L U : Int} (hw : L ≤ U) {q : Nat} (hq : 0 < q)
+    (t : FoldTree) :
+    feasible L U q t = true ↔ ∃ x, Attain L U t (q-1) x ∧ L ≤ x ∧ x ≤ U := by
+  have ht := table_correct hw q t (q-1) (by omega)
+  simp only [feasible, if_neg (by omega : q ≠ 0)]
+  exact (listHits_correct hw _).trans (root_correct ht).symm
+
+def startsOrdered (ss : List Span) : Prop :=
+  ss.Pairwise (fun a b => a.lo ≤ b.lo)
+
+def gaps (h : Int) (ss : List Span) : Prop :=
+  ss.Pairwise (fun a b => a.hi+h < b.lo)
+
+theorem coalesce_lower (h : Int) (a : Span) (ss : List Span)
+    (ho : startsOrdered (a :: ss)) :
+    ∀ s, s ∈ coalesce h a ss → a.lo ≤ s.lo := by
+  induction ss generalizing a with
+  | nil =>
+    intro s hs
+    simp [coalesce] at hs
+    subst s
+    omega
+  | cons b bs ih =>
+    have ho' := List.pairwise_cons.mp ho
+    have hab := ho'.1 b (by simp)
+    simp only [coalesce, dif_pos hab]
+    split
+    · have hm : startsOrdered (a.merge b hab :: bs) := by
+        apply List.pairwise_cons.mpr
+        exact ⟨fun s hs => ho'.1 s (by simp [hs]),(List.pairwise_cons.mp ho'.2).2⟩
+      exact ih (a.merge b hab) hm
+    · intro s hs
+      rcases List.mem_cons.mp hs with hs | hs
+      · subst s
+        omega
+      · have := ih b ho'.2 s hs
+        omega
+
+theorem coalesce_gaps (h : Int) (a : Span) (ss : List Span)
+    (ho : startsOrdered (a :: ss)) : gaps h (coalesce h a ss) := by
+  induction ss generalizing a with
+  | nil => simp [coalesce,gaps]
+  | cons b bs ih =>
+    have ho' := List.pairwise_cons.mp ho
+    have hab := ho'.1 b (by simp)
+    simp only [coalesce, dif_pos hab]
+    split
+    · have hm : startsOrdered (a.merge b hab :: bs) := by
+        apply List.pairwise_cons.mpr
+        exact ⟨fun s hs => ho'.1 s (by simp [hs]),(List.pairwise_cons.mp ho'.2).2⟩
+      exact ih (a.merge b hab) hm
+    · rename_i hn
+      apply List.pairwise_cons.mpr
+      refine ⟨?_,ih b ho'.2⟩
+      intro s hs
+      have := coalesce_lower h b bs ho'.2 s hs
+      omega
+
+theorem compress_gaps (h : Int) (ss : List Span) : gaps h (compress h ss) := by
+  have ho : startsOrdered (ss.mergeSort (fun a b => decide (a.lo ≤ b.lo))) := by
+    unfold startsOrdered
+    have hs := List.sorted_mergeSort
+      (le := fun (a b : Span) => decide (a.lo ≤ b.lo))
+      (by intro a b c h₁ h₂; simp at h₁ h₂ ⊢; omega)
+      (by intro a b; simp; omega) ss
+    simpa using hs
+  unfold compress
+  generalize hs : ss.mergeSort (fun a b => decide (a.lo ≤ b.lo)) = sorted at *
+  cases sorted with
+  | nil => simp [compressSorted,gaps]
+  | cons a as => exact coalesce_gaps h a as ho
+
+theorem table_gaps (L U : Int) (q : Nat) (t : FoldTree) (k : Nat) :
+    gaps (U-L) ((table L U q t)[k]?.getD []) := by
+  by_cases hk : k < q
+  · cases t with
+    | leaf w =>
+      simp [table,hk]
+      split <;> simp [gaps]
+    | attach p c =>
+      simp [table,hk]
+      apply compress_gaps
+  · have hge : (table L U q t).length ≤ k := by rw [table_length]; omega
+    simp [List.getElem?_eq_none hge,gaps]
+
+theorem compressed_length_bound {L U : Int} (hw : L ≤ U) (q : Nat)
+    (t : FoldTree) (k : Nat) (hk : k < q) :
+    ((table L U q t)[k]?.getD []).length ≤ max 1 k := by
+  let S := (table L U q t)[k]?.getD []
+  let a : Nat → Int := fun i => (S.getD i ⟨0,0,by omega⟩).lo
+  have hget : ∀ i (hi : i < S.length), a i = S[i].lo := by
+    intro i hi
+    simp [a,List.getD,List.getElem?_eq_getElem hi]
+  have H := table_gaps L U q t k
+  change gaps (U-L) S at H
+  have hs : separated (U-L) a S.length := by
+    intro i hi
+    have hi' : i < S.length := by omega
+    have hh := List.pairwise_iff_getElem.mp H i (i+1) hi' hi (by omega)
+    have hv := S[i].valid
+    rw [hget i hi',hget (i+1) hi]
+    omega
+  have ha : ∀ i, i < S.length → denote S (a i) := by
+    intro i hi
+    apply (denote_iff _ _).mpr
+    refine ⟨S[i],List.getElem_mem hi,?_⟩
+    rw [hget i hi]
+    exact ⟨by omega,S[i].valid⟩
+  have he := table_correct hw q t k hk
+  change WEq (U-L) (Attain L U t k) (denote S) at he
+  change S.length ≤ max 1 k
+  by_cases hp : L < U
+  · exact rep_cluster_bound hp he hs ha
+  · have heq : U = L := by omega
+    subst U
+    by_cases hn : S.length ≤ 1
+    · omega
+    · have h0 := rep_mass_bound (by omega) he (ha 0 (by omega))
+      have h1 := rep_mass_bound (by omega) he (ha 1 (by omega))
+      have hstep := hs 0 (by omega)
+      simp at hstep
+      omega
+
+theorem attain_widen {L U L' U' : Int} (hl : L' ≤ L) (hu : U ≤ U')
+    {t : FoldTree} {k : Nat} {x : Int} (h : Attain L U t k x) :
+    Attain L' U' t k x := by
+  induction h with
+  | leaf w => exact Attain.leaf w
+  | keep _ _ ip ic => exact Attain.keep ip ic
+  | cut _ _ h₁ h₂ ip ic => exact Attain.cut ip ic (by omega) (by omega)
+
+def decision (A : Int) (q : Nat) (t : FoldTree) (d : Nat) : Bool :=
+  feasible (A-(d : Int)) (A+(d : Int)) q t
+
+theorem decision_monotone {A : Int} {q : Nat} (hq : 0 < q)
+    {t : FoldTree} {d e : Nat} (hde : d ≤ e) :
+    decision A q t d = true → decision A q t e = true := by
+  intro hd
+  unfold decision at *
+  obtain ⟨x,hx,hl,hu⟩ := (feasible_correct (by omega) hq t).mp hd
+  apply (feasible_correct (by omega) hq t).mpr
+  exact ⟨x,attain_widen (by omega) (by omega) hx,by omega,by omega⟩
+
+-- Binary search on the integer deviation lattice. It needs a feasible upper
+-- bound; for q valid and nonnegative weights the scaled total weight suffices.
+def firstTrue (f : Nat → Bool) (lo hi : Nat) : Nat :=
+  if h : lo < hi then
+    let mid := (lo+hi)/2
+    if f mid then firstTrue f lo mid else firstTrue f (mid+1) hi
+  else lo
+termination_by hi-lo
+decreasing_by all_goals omega
+
+theorem firstTrue_spec (f : Nat → Bool)
+    (mono : ∀ i j, i ≤ j → f i = true → f j = true)
+    (lo hi : Nat) (hlo : lo ≤ hi) (hhi : f hi = true)
+    (hex : ∀ i, i < lo → f i = false) :
+    let r := firstTrue f lo hi
+    lo ≤ r ∧ r ≤ hi ∧ f r = true ∧ ∀ i, i < r → f i = false := by
+  rw [firstTrue]
+  split
+  · rename_i hlt
+    dsimp only
+    split
+    · rename_i hmid
+      have hs := firstTrue_spec f mono lo ((lo+hi)/2) (by omega) hmid hex
+      exact ⟨hs.1,by omega,hs.2.2⟩
+    · rename_i hmid
+      have he : ∀ i, i < (lo+hi)/2+1 → f i = false := by
+        intro i hi'
+        by_cases hb : f i = true
+        · have ht := mono i ((lo+hi)/2) (by omega) hb
+          contradiction
+        · cases hfi : f i <;> simp_all
+      have hs := firstTrue_spec f mono ((lo+hi)/2+1) hi (by omega) hhi he
+      exact ⟨by omega,hs.2⟩
+  · have heq : lo = hi := by omega
+    subst hi
+    exact ⟨by omega,by omega,hhi,hex⟩
+termination_by hi-lo
+decreasing_by all_goals omega
+
+def optimalDeviation (A : Int) (q : Nat) (t : FoldTree) (upper : Nat) : Nat :=
+  firstTrue (decision A q t) 0 upper
+
+theorem optimalDeviation_correct {A : Int} {q : Nat} (hq : 0 < q)
+    (t : FoldTree) (upper : Nat) (hu : decision A q t upper = true) :
+    let d := optimalDeviation A q t upper
+    d ≤ upper ∧ decision A q t d = true ∧
+      ∀ e, e < d → decision A q t e = false := by
+  exact (firstTrue_spec (decision A q t)
+    (fun i j hij => decision_monotone hq hij) 0 upper (by omega) hu
+    (fun i hi => by omega)).2
+
 end Equipartition
+
+-- A weighted three-vertex tree: exact optimum is one.
+#eval Equipartition.optimalDeviation 4 2
+    (.attach (.attach (.leaf 1) (.leaf 2)) (.leaf 5)) 8
