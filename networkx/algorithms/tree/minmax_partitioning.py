@@ -3,7 +3,6 @@
 import itertools
 import math
 import numbers
-from decimal import Decimal
 
 import networkx as nx
 
@@ -17,11 +16,7 @@ def _weight(w):
     """Validate a single weight; integers become exact Python ints."""
     if isinstance(w, numbers.Integral):
         w = int(w)  # fixed-width (e.g. numpy) integers could overflow
-    if isinstance(w, Decimal):
-        valid = w.is_finite() and w >= 0
-    else:
-        valid = isinstance(w, numbers.Real) and 0 <= w < math.inf
-    if not valid:
+    if not (isinstance(w, numbers.Real) and 0 <= w < math.inf):
         raise nx.NetworkXError(
             f"weights must be finite and nonnegative real numbers, got {w!r}"
         )
@@ -110,12 +105,11 @@ def _sorted_parts(T, cuts, parent, node_w, edge_w, reverse):
 
 
 def _validate_q(T, q):
-    """Return the number of parts as a Python integer."""
+    """Raise unless `q` is an integer between 1 and the number of nodes."""
     if isinstance(q, bool) or not isinstance(q, numbers.Integral):
         raise nx.NetworkXError("q must be an integer")
     if not 1 <= q <= len(T):
         raise nx.NetworkXError(f"q must satisfy 1 <= q <= {len(T)}, got {q}")
-    return int(q)
 
 
 # The dict forms tell backends that a missing weight attribute defaults to 1.
@@ -186,7 +180,6 @@ def min_max_tree_partition(T, q, node_weight=None, edge_weight=None):
     $O(B n \log n)$, where $n$ is the number of nodes and $B$ is the number
     of candidates tested.
     For integer weights with total $W$, $B = O(\log W)$ for $W \geq 2$.
-    If $W$ is 0 or 1, at most one bisection step is needed.
 
     The search uses no tolerance.  If every weight is an integer, the
     arithmetic is exact at any magnitude and the result is optimal.
@@ -216,12 +209,7 @@ def min_max_tree_partition(T, q, node_weight=None, edge_weight=None):
     [frozenset({2, 3}), frozenset({0, 1})]
     """
     root, parent, node_w, edge_w = _rooted_weights(T, node_weight, edge_weight)
-    q = _validate_q(T, q)
-    if q == 1:
-        return [frozenset(T)]
-    if q == len(T):
-        nodes = sorted(T, key=node_w.get, reverse=True)
-        return [frozenset([v]) for v in nodes]
+    _validate_q(T, q)
 
     order = [*reversed(parent), root]  # children before parents
     children = {v: [] for v in T}
@@ -329,7 +317,6 @@ def max_min_tree_partition(T, q, node_weight=None, edge_weight=None):
     $O(B n + q \log q)$, where $n$ is the number of nodes and $B$ is the
     number of candidates tested. Sorting the $q$ parts takes $O(q \log q)$.
     For integer weights with total $W$, $B = O(\log W)$ for $W \geq 2$.
-    If $W$ is 0 or 1, at most one bisection step is needed.
 
     The search uses no tolerance.  If every weight is an integer, the
     arithmetic is exact at any magnitude and the result is optimal.
@@ -359,12 +346,7 @@ def max_min_tree_partition(T, q, node_weight=None, edge_weight=None):
     [frozenset({0, 1}), frozenset({2, 3})]
     """
     _, parent, node_w, edge_w = _rooted_weights(T, node_weight, edge_weight)
-    q = _validate_q(T, q)
-    if q == 1:
-        return [frozenset(T)]
-    if q == len(T):
-        nodes = sorted(T, key=node_w.get)
-        return [frozenset([v]) for v in nodes]
+    _validate_q(T, q)
 
     def probe(threshold):
         part = dict(node_w)  # weight of the part hanging from each node

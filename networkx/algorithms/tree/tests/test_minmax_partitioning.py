@@ -124,7 +124,7 @@ class TestValidation:
             func(G, 2, node_weight="weight")
 
     @pytest.mark.parametrize(
-        "bad", [-1, -0.5, math.inf, math.nan, Decimal("NaN"), None, "2", 1j, []]
+        "bad", [-1, -0.5, math.inf, math.nan, Decimal("2.5"), None, "2", 1j, []]
     )
     def test_bad_weight(self, func, worst, best, bad):
         G = nx.path_graph(4)
@@ -263,7 +263,7 @@ def test_weight_attributes(func, worst, best, kwargs, expected):
 
 @both
 def test_trivial_partitions(func, worst, best):
-    G = weighted(nx.path_graph(3), [Decimal("2.5"), 1, 3])
+    G = weighted(nx.path_graph(3), [2.5, 1, 3])
     assert func(G, 1, node_weight="weight") == [frozenset(G)]
     parts = func(G, 3, node_weight="weight")
     order = [2, 0, 1] if worst is max else [1, 0, 2]
@@ -296,7 +296,7 @@ def test_numpy_integer_weights(func, worst, best, seed):
 @both
 def test_mixed_real_number_types(func, worst, best):
     """Weights of different real types are compared as floats."""
-    weights = [Decimal("2.5"), 1, 3.0, Fraction(1, 2), 2]
+    weights = [2.5, 1, 3, Fraction(1, 2), 2]
     G = weighted(nx.path_graph(5), weights)
     parts = func(G, 2, node_weight="weight")
     assert set(parts) == {frozenset({0, 1}), frozenset({2, 3, 4})}
