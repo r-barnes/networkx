@@ -145,3 +145,9 @@ was stopped after disk thrashing. The tiled algorithm with 512-side
 tiles completed routing in 15.48 s and accumulation in 81.48 s,
 with 3,852,793 portals and W=21,086,950,797,232. These are synthetic
 single-run benchmarks, not guarantees for real terrain.
+
+The billion-cell exact maximum deviation solve completed in 57.19 s,
+and exact range in 85.48 s. Both use the tiled output, without a
+materialized graph. These were measured before adding the optional
+bounded child-neighbor cache (131,072 entries by default), which
+avoids repeated D8 neighbor enumeration on shared probe skeletons.
