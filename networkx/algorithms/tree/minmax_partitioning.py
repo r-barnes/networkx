@@ -88,8 +88,8 @@ def _search(probe, cuts, good, limit):
     from the other side.  ``probe(threshold)`` returns either
     ``(cuts, achieved)`` if `threshold` is feasible, where `achieved` is at
     least as good as `threshold`, or ``(None, bound)`` otherwise, where `bound`
-    is a tighter limit on the optimum.  Every probe therefore moves `good` or
-    `limit` strictly past the probed threshold.
+    is a tighter limit on the optimum.  A feasible probe can achieve the
+    threshold exactly. An infeasible probe moves `limit` strictly past it.
     """
     while good != limit:
         gap = limit - good
@@ -208,15 +208,17 @@ def min_max_tree_partition(
     The optimal weight is found by bisection, using the greedy algorithm of
     Kundu and Misra [1]_ to test each candidate weight.  The running time is
     $O(B n \log n)$, where $n$ is the number of nodes and $B$ is the number
-    of candidates tested.  $B$ is $O(\log(W / \delta))$, where $W$ is the
-    weight of the whole tree and $\delta$ is the smallest difference between
-    the weights of two connected subtrees.  For integer weights
-    $\delta \geq 1$, so $B$ is $O(\log W)$.
+    of candidates tested.
+    In exact arithmetic, $B = O(1 + \log(W / \delta))$, where $W$ is the
+    total weight and $\delta$ is the smallest positive difference between
+    subtree weights. For integer weights, $\delta \geq 1$. If all subtree
+    weights are equal, the initial bounds coincide and no bisection is needed.
 
     The search uses no tolerance.  If every weight is an integer, the
     arithmetic is exact at any magnitude and the result is optimal.
-    Otherwise, weights are converted to floats. Rounding can affect
-    which partition is returned, and the total weight must be finite.
+    If any weight has a non-integer type, all weights are converted to floats.
+    Integers larger than $2^{53}$ may lose precision in this conversion.
+    Rounding can affect the partition, and the total weight must be finite.
 
     References
     ----------
@@ -265,7 +267,8 @@ def min_max_tree_partition(
             load[v] = w + edge_w.get(v, 0)
         if len(cuts) < q:
             return cuts, max([part[root], *(part[c] for c, _ in cuts)])
-        # Any threshold below `rejected` leads to these same cuts.
+        # Raising the threshold to any value in [threshold, rejected)
+        # leaves every merge and cut unchanged.
         return None, rejected
 
     # The whole tree is one feasible part; no part is lighter than a node.
@@ -361,15 +364,16 @@ def max_min_tree_partition(
     Perl and Schach [1]_ to test each candidate weight.  The running time is
     $O(B n + q \log q)$, where $n$ is the number of nodes and $B$ is the
     number of candidates tested. Sorting the $q$ parts takes $O(q \log q)$.
-    $B$ is $O(\log(W / \delta))$, where $W$ is the
-    weight of the whole tree and $\delta$ is the smallest difference between
-    the weights of two connected subtrees.  For integer weights
-    $\delta \geq 1$, so $B$ is $O(\log W)$.
+    In exact arithmetic, $B = O(1 + \log(W / \delta))$, where $W$ is the
+    total weight and $\delta$ is the smallest positive difference between
+    subtree weights. For integer weights, $\delta \geq 1$. If all subtree
+    weights are equal, the initial bounds coincide and no bisection is needed.
 
     The search uses no tolerance.  If every weight is an integer, the
     arithmetic is exact at any magnitude and the result is optimal.
-    Otherwise, weights are converted to floats. Rounding can affect
-    which partition is returned, and the total weight must be finite.
+    If any weight has a non-integer type, all weights are converted to floats.
+    Integers larger than $2^{53}$ may lose precision in this conversion.
+    Rounding can affect the partition, and the total weight must be finite.
 
     References
     ----------
@@ -411,7 +415,8 @@ def max_min_tree_partition(
         heavy = [w for w in part.values() if w >= threshold]
         if len(heavy) >= q:
             return cuts, min(heavy)
-        # Any threshold above the heaviest light subtree leads to these cuts.
+        # Lowering the threshold preserves every cut and merge as long
+        # as it stays strictly above the heaviest light subtree.
         return None, max(w for w in part.values() if w < threshold)
 
     # Cutting every edge is feasible; no part is heavier than the whole tree.
