@@ -19,11 +19,12 @@ def part_weights(T, parts, node_weight=None, edge_weight=None):
     """Part weights, computed independently of the code under test."""
     weights = []
     for part in parts:
-        w = len(part) if node_weight is None and edge_weight is None else 0
         if node_weight is not None:
             w = sum(T.nodes[v].get(node_weight, 1) for v in part)
-        if edge_weight is not None:
-            w += T.subgraph(part).size(weight=edge_weight)
+        elif edge_weight is not None:
+            w = T.subgraph(part).size(weight=edge_weight)
+        else:
+            w = len(part)
         weights.append(w)
     return weights
 
@@ -111,6 +112,10 @@ class TestValidation:
         with pytest.raises(nx.NetworkXError, match="overflow"):
             func(G, 2, node_weight="weight")
 
+    def test_mutually_exclusive_weights(self, func, worst, best):
+        with pytest.raises(nx.NetworkXError, match="at most one"):
+            func(nx.path_graph(4), 2, node_weight="size", edge_weight="length")
+
     def test_numpy_complex_weight(self, func, worst, best):
         np = pytest.importorskip("numpy")
         G = weighted(nx.path_graph(3), [1, np.complex128(2 + 3j), 1])
@@ -191,16 +196,15 @@ def test_known_optimum(func, worst, best, G, q, expected):
 
 
 @both
-@pytest.mark.parametrize("node_weight", [None, "weight"])
-@pytest.mark.parametrize("edge_weight", [None, "weight"])
+@pytest.mark.parametrize(
+    "kwargs", [{}, {"node_weight": "weight"}, {"edge_weight": "weight"}]
+)
 @pytest.mark.parametrize("seed", range(25))
-def test_random_trees_against_brute_force(
-    func, worst, best, node_weight, edge_weight, seed
-):
+def test_random_trees_against_brute_force(func, worst, best, kwargs, seed):
     rng = random.Random(seed)
     n = rng.randint(2, 10)
     T = nx.random_labeled_tree(n, seed=seed)
-    # Integer, float or mixed weights; some are missing and default to 1.
+    # Integer or floating-point values; some are missing and default to 1.
     choices = [[2.5, 0.1, 1.75], [0, 1, 2, 5], [1, 3, 0.5]][seed % 3]
     for data in itertools.chain(
         T.nodes.values(), (d for _, _, d in T.edges(data=True))
@@ -209,7 +213,6 @@ def test_random_trees_against_brute_force(
             data["weight"] = rng.choice(choices)
     q = rng.randint(1, n)
 
-    kwargs = {"node_weight": node_weight, "edge_weight": edge_weight}
     parts = func(T, q, **kwargs)
     check_partition(T, parts, q)
     weights = part_weights(T, parts, **kwargs)
@@ -241,7 +244,6 @@ def test_large_random_tree(func, worst, best, seed):
         ({}, [[0, 1, 2], [3, 4, 5]]),
         ({"node_weight": "size"}, [[0, 1, 2, 3, 4], [5]]),
         ({"edge_weight": "length"}, [[0, 1], [2, 3, 4, 5]]),
-        ({"node_weight": "size", "edge_weight": "length"}, [[0, 1, 2, 3, 4], [5]]),
     ],
 )
 def test_weight_attributes(func, worst, best, kwargs, expected):
@@ -261,9 +263,8 @@ def test_weight_attributes(func, worst, best, kwargs, expected):
 @both
 def test_trivial_partitions(func, worst, best):
     G = weighted(nx.path_graph(3), [Decimal("2.5"), 1, 3])
-    nx.set_edge_attributes(G, 10, "length")
-    assert func(G, 1, "weight", "length") == [frozenset(G)]
-    parts = func(G, 3, "weight", "length")
+    assert func(G, 1, node_weight="weight") == [frozenset(G)]
+    parts = func(G, 3, node_weight="weight")
     order = [2, 0, 1] if worst is max else [1, 0, 2]
     assert parts == [frozenset([v]) for v in order]
 
