@@ -4,6 +4,7 @@ import itertools
 import math
 import random
 from decimal import Decimal
+from fractions import Fraction
 
 import pytest
 
@@ -278,14 +279,27 @@ def test_zero_edge_weights(func, worst, best):
 
 
 @both
-def test_numpy_integer_weights(func, worst, best):
-    """Sums of fixed-width integers must not overflow."""
+@pytest.mark.parametrize("seed", range(5))
+def test_numpy_integer_weights(func, worst, best, seed):
+    """Fixed-width integers neither overflow nor round to floats."""
     np = pytest.importorskip("numpy")
-    G = weighted(nx.path_graph(4), np.array([2**61, 2**61, 2**62, 2**61]))
-    assert set(func(G, np.uint64(2), node_weight="weight")) == {
-        frozenset({0, 1}),
-        frozenset({2, 3}),
-    }
+    rng = random.Random(seed)
+    T = nx.random_labeled_tree(9, seed=seed)
+    exact = {v: 2**61 + rng.randint(0, 1000) for v in T}
+    nx.set_node_attributes(T, {v: np.int64(w) for v, w in exact.items()}, "weight")
+    parts = func(T, np.uint64(3), node_weight="weight")
+    nx.set_node_attributes(T, exact, "weight")
+    weights = part_weights(T, parts, node_weight="weight")
+    assert worst(weights) == brute_force(T, 3, worst, best, node_weight="weight")
+
+
+@both
+def test_mixed_real_number_types(func, worst, best):
+    """Weights of different real types are compared as floats."""
+    weights = [Decimal("2.5"), 1, 3.0, Fraction(1, 2), 2]
+    G = weighted(nx.path_graph(5), weights)
+    parts = func(G, 2, node_weight="weight")
+    assert set(parts) == {frozenset({0, 1}), frozenset({2, 3, 4})}
 
 
 @both
