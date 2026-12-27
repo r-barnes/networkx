@@ -1,5 +1,29 @@
 """
 Partition a tree into connected parts of balanced weight.
+
+Both functions count nodes by default. Pass ``node_weight="weight"`` to
+sum node weights, ``edge_weight="weight"`` to sum internal edge weights,
+or both to add the two sums.
+
+To count each node once in addition to summing edge lengths, give the
+nodes a unit attribute on a copy of the tree:
+
+>>> T = nx.path_graph(4)
+>>> nx.set_edge_attributes(T, 2, "length")
+>>> H = T.copy()
+>>> nx.set_node_attributes(H, 1, "unit")
+>>> nx.min_max_tree_partition(H, 2, node_weight="unit", edge_weight="length")
+[frozenset({0, 1}), frozenset({2, 3})]
+
+Similarly, to count each internal edge once in addition to summing node
+weights, use ``nx.set_edge_attributes(H, 1, "unit")`` and pass
+``node_weight="weight", edge_weight="unit"``.
+
+A part with $k$ nodes has $k - 1$ edges. Thus counting edges alone gives
+the same optimal partitions as counting nodes. For either combination
+above, adding 1 to each selected weight instead of storing a unit
+attribute also preserves the optimal partitions, since it changes every
+part's weight by the same constant.
 """
 
 import itertools
@@ -12,8 +36,6 @@ __all__ = [
     "max_min_tree_partition",
     "min_max_tree_partition",
 ]
-
-_WEIGHT_FUNCTIONS = ("vertex_weight_sum", "edge_weight_sum", "mixed_sum")
 
 
 def _weight(w):
@@ -31,7 +53,7 @@ def _weight(w):
     return w
 
 
-def _rooted_weights(T, node_weight, edge_weight, weight_function):
+def _rooted_weights(T, node_weight, edge_weight):
     """Root `T` at an arbitrary node and read its weights.
 
     Returns ``(root, parent, node_w, edge_w)``.  `parent` maps every non-root
@@ -39,25 +61,18 @@ def _rooted_weights(T, node_weight, edge_weight, weight_function):
     children before parents.  `node_w` maps every node to its weight and
     `edge_w` maps every non-root node to the weight of the edge to its parent.
     """
-    if weight_function not in _WEIGHT_FUNCTIONS:
-        raise nx.NetworkXError(
-            f"weight_function must be one of {_WEIGHT_FUNCTIONS}, "
-            f"got {weight_function!r}"
-        )
     if not nx.is_tree(T):
         raise nx.NotATree("input graph is not a tree")
-    use_nodes = weight_function != "edge_weight_sum"
-    use_edges = weight_function != "vertex_weight_sum"
     root = nx.utils.arbitrary_element(T)
     parent = {v: u for u, v in nx.bfs_edges(T, root)}
-    if use_nodes and node_weight is not None:
+    if node_weight is not None:
         node_w = {v: _weight(d.get(node_weight, 1)) for v, d in T.nodes(data=True)}
     else:
-        node_w = dict.fromkeys(T, 1 if use_nodes else 0)
-    if use_edges and edge_weight is not None:
+        node_w = dict.fromkeys(T, 1 if edge_weight is None else 0)
+    if edge_weight is not None:
         edge_w = {v: _weight(T[v][u].get(edge_weight, 1)) for v, u in parent.items()}
     else:
-        edge_w = dict.fromkeys(parent, 1 if use_edges else 0)
+        edge_w = dict.fromkeys(parent, 0)
     weights = itertools.chain(node_w.values(), edge_w.values())
     if not all(isinstance(w, int) for w in weights):
         # Keep mixed inputs on a single arithmetic scale for bisection.
@@ -133,18 +148,16 @@ def _validate_q(T, q):
 @nx._dispatchable(
     graphs="T", node_attrs={"node_weight": 1}, edge_attrs={"edge_weight": 1}
 )
-def min_max_tree_partition(
-    T,
-    q,
-    node_weight="weight",
-    edge_weight="weight",
-    *,
-    weight_function="vertex_weight_sum",
-):
+def min_max_tree_partition(T, q, node_weight=None, edge_weight=None):
     r"""Partition a tree into `q` parts minimizing the weight of the heaviest.
 
     Removes ``q - 1`` edges from the tree `T` so that the heaviest of the
     resulting `q` connected parts is as light as possible.
+
+    By default, a part's weight is its number of nodes. If you specify
+    `node_weight` or `edge_weight`, only the selected attributes contribute.
+    Specifying both adds the node and internal edge weights. Cut edges
+    never contribute. With edge weights alone, a singleton weighs zero.
 
     Parameters
     ----------
@@ -154,29 +167,11 @@ def min_max_tree_partition(
     q : int
         Number of parts. Must satisfy ``1 <= q <= len(T)``.
 
-    node_weight : string or None, optional (default ``"weight"``)
-        Node attribute holding the node weights.  Nodes without the
-        attribute have weight 1.  If None, every node has weight 1, so the
-        sum of the node weights of a part is its number of nodes.
+    node_weight : string or None, optional (default None)
+        Node attribute to sum. A missing attribute defaults to 1.
 
-    edge_weight : string or None, optional (default ``"weight"``)
-        Edge attribute holding the edge weights.  Edges without the
-        attribute have weight 1.  If None, every edge has weight 1.
-
-    weight_function : string, optional (default ``"vertex_weight_sum"``)
-        What the weight of a part is:
-
-        - ``"vertex_weight_sum"``: the sum of the weights of the nodes in
-          the part.
-        - ``"edge_weight_sum"``: the sum of the weights of the edges within
-          the part, so a single node has weight 0.
-        - ``"mixed_sum"``: the sum of the weights of the nodes in the part
-          and of the edges within the part, so a single node has its own
-          weight.
-
-        With ``"edge_weight_sum"`` and ``"mixed_sum"``, an edge is within a
-        part only if both of its endpoints are, so the weights of the
-        removed edges count toward no part.
+    edge_weight : string or None, optional (default None)
+        Edge attribute to sum within each part. A missing attribute defaults to 1.
 
     Returns
     -------
@@ -195,8 +190,8 @@ def min_max_tree_partition(
         If `T` is not a tree.
 
     NetworkXError
-        If `q` is not an integer between 1 and ``len(T)``, `weight_function`
-        is not recognized, a weight is not a finite nonnegative real number,
+        If `q` is not an integer between 1 and ``len(T)``,
+        a selected weight is not a finite nonnegative real number,
         or a floating-point weight sum overflows.
 
     See Also
@@ -205,6 +200,10 @@ def min_max_tree_partition(
 
     Notes
     -----
+    To include one unit per node or internal edge in addition to the
+    other weights, set a constant attribute of 1 on those nodes or edges
+    and select both attributes.
+
     The optimal weight is found by bisection, using the greedy algorithm of
     Kundu and Misra [1]_ to test each candidate weight.  The running time is
     $O(B n \log n)$, where $n$ is the number of nodes and $B$ is the number
@@ -236,12 +235,10 @@ def min_max_tree_partition(
 
     >>> G = nx.path_graph(4)
     >>> nx.set_node_attributes(G, {0: 3, 1: 1, 2: 1, 3: 4}, "weight")
-    >>> nx.min_max_tree_partition(G, 2)
+    >>> nx.min_max_tree_partition(G, 2, node_weight="weight")
     [frozenset({2, 3}), frozenset({0, 1})]
     """
-    root, parent, node_w, edge_w = _rooted_weights(
-        T, node_weight, edge_weight, weight_function
-    )
+    root, parent, node_w, edge_w = _rooted_weights(T, node_weight, edge_weight)
     q = _validate_q(T, q)
     order = [*reversed(parent), root]  # children before parents
     children = {v: [] for v in T}
@@ -286,18 +283,16 @@ def min_max_tree_partition(
 @nx._dispatchable(
     graphs="T", node_attrs={"node_weight": 1}, edge_attrs={"edge_weight": 1}
 )
-def max_min_tree_partition(
-    T,
-    q,
-    node_weight="weight",
-    edge_weight="weight",
-    *,
-    weight_function="vertex_weight_sum",
-):
+def max_min_tree_partition(T, q, node_weight=None, edge_weight=None):
     r"""Partition a tree into `q` parts maximizing the weight of the lightest.
 
     Removes ``q - 1`` edges from the tree `T` so that the lightest of the
     resulting `q` connected parts is as heavy as possible.
+
+    By default, a part's weight is its number of nodes. If you specify
+    `node_weight` or `edge_weight`, only the selected attributes contribute.
+    Specifying both adds the node and internal edge weights. Cut edges
+    never contribute. With edge weights alone, a singleton weighs zero.
 
     Parameters
     ----------
@@ -307,29 +302,11 @@ def max_min_tree_partition(
     q : int
         Number of parts. Must satisfy ``1 <= q <= len(T)``.
 
-    node_weight : string or None, optional (default ``"weight"``)
-        Node attribute holding the node weights.  Nodes without the
-        attribute have weight 1.  If None, every node has weight 1, so the
-        sum of the node weights of a part is its number of nodes.
+    node_weight : string or None, optional (default None)
+        Node attribute to sum. A missing attribute defaults to 1.
 
-    edge_weight : string or None, optional (default ``"weight"``)
-        Edge attribute holding the edge weights.  Edges without the
-        attribute have weight 1.  If None, every edge has weight 1.
-
-    weight_function : string, optional (default ``"vertex_weight_sum"``)
-        What the weight of a part is:
-
-        - ``"vertex_weight_sum"``: the sum of the weights of the nodes in
-          the part.
-        - ``"edge_weight_sum"``: the sum of the weights of the edges within
-          the part, so a single node has weight 0.
-        - ``"mixed_sum"``: the sum of the weights of the nodes in the part
-          and of the edges within the part, so a single node has its own
-          weight.
-
-        With ``"edge_weight_sum"`` and ``"mixed_sum"``, an edge is within a
-        part only if both of its endpoints are, so the weights of the
-        removed edges count toward no part.
+    edge_weight : string or None, optional (default None)
+        Edge attribute to sum within each part. A missing attribute defaults to 1.
 
     Returns
     -------
@@ -348,8 +325,8 @@ def max_min_tree_partition(
         If `T` is not a tree.
 
     NetworkXError
-        If `q` is not an integer between 1 and ``len(T)``, `weight_function`
-        is not recognized, a weight is not a finite nonnegative real number,
+        If `q` is not an integer between 1 and ``len(T)``,
+        a selected weight is not a finite nonnegative real number,
         or a floating-point weight sum overflows.
 
     See Also
@@ -358,6 +335,10 @@ def max_min_tree_partition(
 
     Notes
     -----
+    To include one unit per node or internal edge in addition to the
+    other weights, set a constant attribute of 1 on those nodes or edges
+    and select both attributes.
+
     The optimal weight is found by bisection, using the greedy algorithm of
     Perl and Schach [1]_ to test each candidate weight.  The running time is
     $O(B n + q \log q)$, where $n$ is the number of nodes and $B$ is the
@@ -389,12 +370,10 @@ def max_min_tree_partition(
 
     >>> G = nx.path_graph(4)
     >>> nx.set_node_attributes(G, {0: 1, 1: 5, 2: 5, 3: 2}, "weight")
-    >>> nx.max_min_tree_partition(G, 2)
+    >>> nx.max_min_tree_partition(G, 2, node_weight="weight")
     [frozenset({0, 1}), frozenset({2, 3})]
     """
-    _, parent, node_w, edge_w = _rooted_weights(
-        T, node_weight, edge_weight, weight_function
-    )
+    _, parent, node_w, edge_w = _rooted_weights(T, node_weight, edge_weight)
     q = _validate_q(T, q)
 
     def probe(threshold):

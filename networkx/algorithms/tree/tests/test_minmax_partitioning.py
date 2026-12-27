@@ -8,23 +8,21 @@ import pytest
 
 import networkx as nx
 
-WEIGHT_FUNCTIONS = ["vertex_weight_sum", "edge_weight_sum", "mixed_sum"]
-
 # (function, the part weight it optimizes, the direction it optimizes it in)
 min_max = (nx.min_max_tree_partition, max, min)
 max_min = (nx.max_min_tree_partition, min, max)
 both = pytest.mark.parametrize("func, worst, best", [min_max, max_min])
 
 
-def part_weights(T, parts, weight_function="vertex_weight_sum"):
+def part_weights(T, parts, node_weight=None, edge_weight=None):
     """Part weights, computed independently of the code under test."""
     weights = []
     for part in parts:
-        w = 0
-        if weight_function != "edge_weight_sum":
-            w = sum(T.nodes[v].get("weight", 1) for v in part)
-        if weight_function != "vertex_weight_sum":
-            w += T.subgraph(part).size(weight="weight")
+        w = len(part) if node_weight is None and edge_weight is None else 0
+        if node_weight is not None:
+            w = sum(T.nodes[v].get(node_weight, 1) for v in part)
+        if edge_weight is not None:
+            w += T.subgraph(part).size(weight=edge_weight)
         weights.append(w)
     return weights
 
@@ -38,14 +36,14 @@ def check_partition(T, parts, q):
     assert all(nx.is_connected(T.subgraph(part)) for part in parts)
 
 
-def brute_force(T, q, weight_function, worst, best):
+def brute_force(T, q, worst, best, **kwargs):
     """Optimal objective value, by trying every set of ``q - 1`` cuts."""
     return best(
         worst(
             part_weights(
                 T,
                 nx.connected_components(nx.restricted_view(T, [], cuts)),
-                weight_function,
+                **kwargs,
             )
         )
         for cuts in itertools.combinations(T.edges, q - 1)
@@ -101,7 +99,7 @@ class TestValidation:
     def test_overflow(self, func, worst, best, weights):
         G = weighted(nx.path_graph(len(weights)), weights)
         with pytest.raises(nx.NetworkXError, match="overflow"):
-            func(G, 2)
+            func(G, 2, node_weight="weight")
 
     def test_intermediate_overflow(self, func, worst, best):
         # The total fits, but adding the smaller weights one at a time
@@ -110,24 +108,21 @@ class TestValidation:
         small = 0.5625 * math.ulp(large)
         G = weighted(nx.path_graph(3), [small, small, large])
         with pytest.raises(nx.NetworkXError, match="overflow"):
-            func(G, 2)
-
-    def test_unknown_weight_function(self, func, worst, best):
-        with pytest.raises(nx.NetworkXError, match="weight_function"):
-            func(nx.path_graph(4), 2, weight_function="diameter")
+            func(G, 2, node_weight="weight")
 
     @pytest.mark.parametrize("bad", [-1, -0.5, math.inf, math.nan, None, "2", 1j, []])
     def test_bad_weight(self, func, worst, best, bad):
         G = nx.path_graph(4)
         G.nodes[1]["weight"] = bad
         with pytest.raises(nx.NetworkXError, match="finite and nonnegative"):
-            func(G, 2)
+            func(G, 2, node_weight="weight")
         G = nx.path_graph(4)
         G.edges[1, 2]["weight"] = bad
         with pytest.raises(nx.NetworkXError, match="finite and nonnegative"):
-            func(G, 2, weight_function="edge_weight_sum")
-        # A weight that the weight function does not read is not checked.
+            func(G, 2, edge_weight="weight")
+        # Unselected attributes are ignored.
         check_partition(G, func(G, 2), 2)
+        check_partition(G, func(G, 2, node_weight="weight"), 2)
 
 
 @both
@@ -178,18 +173,21 @@ class TestValidation:
     ],
 )
 def test_known_optimum(func, worst, best, G, q, expected):
-    parts = func(G, q)
+    parts = func(G, q, node_weight="weight")
     check_partition(G, parts, q)
-    weights = part_weights(G, parts)
+    weights = part_weights(G, parts, node_weight="weight")
     assert worst(weights) == expected[func is nx.max_min_tree_partition]
     # The part that determines the objective comes first.
     assert weights == sorted(weights, reverse=worst is max)
 
 
 @both
-@pytest.mark.parametrize("weight_function", WEIGHT_FUNCTIONS)
+@pytest.mark.parametrize("node_weight", [None, "weight"])
+@pytest.mark.parametrize("edge_weight", [None, "weight"])
 @pytest.mark.parametrize("seed", range(25))
-def test_random_trees_against_brute_force(func, worst, best, weight_function, seed):
+def test_random_trees_against_brute_force(
+    func, worst, best, node_weight, edge_weight, seed
+):
     rng = random.Random(seed)
     n = rng.randint(2, 10)
     T = nx.random_labeled_tree(n, seed=seed)
@@ -202,12 +200,11 @@ def test_random_trees_against_brute_force(func, worst, best, weight_function, se
             data["weight"] = rng.choice(choices)
     q = rng.randint(1, n)
 
-    parts = func(T, q, weight_function=weight_function)
+    kwargs = {"node_weight": node_weight, "edge_weight": edge_weight}
+    parts = func(T, q, **kwargs)
     check_partition(T, parts, q)
-    weights = part_weights(T, parts, weight_function)
-    assert worst(weights) == pytest.approx(
-        brute_force(T, q, weight_function, worst, best)
-    )
+    weights = part_weights(T, parts, **kwargs)
+    assert worst(weights) == pytest.approx(brute_force(T, q, worst, best, **kwargs))
 
 
 @both
@@ -218,9 +215,9 @@ def test_large_random_tree(func, worst, best, seed):
     T = nx.random_labeled_tree(3000, seed=seed)
     nx.set_node_attributes(T, {v: rng.randint(1, 20) for v in T}, "weight")
     q = 2 + 20 * seed
-    parts = func(T, q)
+    parts = func(T, q, node_weight="weight")
     check_partition(T, parts, q)
-    weights = part_weights(T, parts)
+    weights = part_weights(T, parts, node_weight="weight")
     average = sum(weights) / q
     if worst is max:
         assert max(weights) >= max(average, 20)
@@ -232,26 +229,23 @@ def test_large_random_tree(func, worst, best, seed):
 @pytest.mark.parametrize(
     "kwargs, expected",
     [
-        ({"weight_function": "vertex_weight_sum"}, [[0, 1, 2, 3, 4], [5]]),
-        ({"weight_function": "edge_weight_sum"}, [[0, 1], [2, 3, 4, 5]]),
-        ({"weight_function": "mixed_sum"}, [[0, 1, 2, 3, 4], [5]]),
-        # None gives every node or edge weight 1.
-        ({"node_weight": None}, [[0, 1, 2], [3, 4, 5]]),
-        (
-            {"edge_weight": None, "weight_function": "edge_weight_sum"},
-            [[0, 1, 2], [3, 4, 5]],
-        ),
+        ({}, [[0, 1, 2], [3, 4, 5]]),
+        ({"node_weight": "size"}, [[0, 1, 2, 3, 4], [5]]),
+        ({"edge_weight": "length"}, [[0, 1], [2, 3, 4, 5]]),
+        ({"node_weight": "size", "edge_weight": "length"}, [[0, 1, 2, 3, 4], [5]]),
     ],
 )
-def test_weight_functions(func, worst, best, kwargs, expected):
-    """Each weight function reads the named attributes and no others."""
+def test_weight_attributes(func, worst, best, kwargs, expected):
+    """Only explicitly selected attributes contribute."""
     G = nx.path_graph(6)
     nx.set_node_attributes(G, dict(enumerate([1, 1, 1, 1, 1, 20])), "size")
     nx.set_edge_attributes(G, dict(zip(G.edges, [9, 3, 3, 3, 3])), "length")
-    # None selects unit weights even when it is also an attribute key.
+    # Ignore both conventional and literal None keys unless selected.
+    G.nodes[5]["weight"] = -1
+    G.edges[0, 1]["weight"] = -1
     G.nodes[5][None] = -1
     G.edges[0, 1][None] = -1
-    parts = func(G, 2, **{"node_weight": "size", "edge_weight": "length"} | kwargs)
+    parts = func(G, 2, **kwargs)
     assert sorted(map(sorted, parts)) == expected
 
 
@@ -260,7 +254,7 @@ def test_zero_edge_weights(func, worst, best):
     """Every partition is optimal, but there must still be `q` parts."""
     G = nx.path_graph(6)
     nx.set_edge_attributes(G, 0, "weight")
-    check_partition(G, func(G, 4, weight_function="edge_weight_sum"), 4)
+    check_partition(G, func(G, 4, edge_weight="weight"), 4)
 
 
 @both
@@ -268,7 +262,10 @@ def test_numpy_integer_weights(func, worst, best):
     """Sums of fixed-width integers must not overflow."""
     np = pytest.importorskip("numpy")
     G = weighted(nx.path_graph(4), np.array([2**61, 2**61, 2**62, 2**61]))
-    assert set(func(G, np.uint64(2))) == {frozenset({0, 1}), frozenset({2, 3})}
+    assert set(func(G, np.uint64(2), node_weight="weight")) == {
+        frozenset({0, 1}),
+        frozenset({2, 3}),
+    }
 
 
 @both
