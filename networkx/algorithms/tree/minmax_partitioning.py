@@ -172,11 +172,7 @@ def min_max_tree_partition(T, q, node_weight=None, edge_weight=None):
     Notes
     -----
     The optimal weight is found by bisection, using the greedy algorithm of
-    Kundu and Misra [1]_ to test each candidate weight. At each node,
-    the algorithm merges child subtrees in order of increasing cost.
-    For edge weights, this cost includes the edge to the child.
-
-    The running time is
+    Kundu and Misra [1]_ to test each candidate weight.  The running time is
     $O(B n \log n)$, where $n$ is the number of nodes and $B$ is the number
     of candidates tested.
     For integer weights with total $W$, $B = O(\log W)$ for $W \geq 2$.
@@ -308,12 +304,7 @@ def max_min_tree_partition(T, q, node_weight=None, edge_weight=None):
     Notes
     -----
     The optimal weight is found by bisection, using the greedy algorithm of
-    Perl and Schach [1]_ to test each candidate weight. Once a subtree
-    reaches the threshold, cutting it off secures one qualifying part.
-    Keeping its parent edge could help the parent only by giving up that
-    part. A lighter subtree must merge with its parent.
-
-    The running time is
+    Perl and Schach [1]_ to test each candidate weight.  The running time is
     $O(B n + q \log q)$, where $n$ is the number of nodes and $B$ is the
     number of candidates tested. Sorting the $q$ parts takes $O(q \log q)$.
     For integer weights with total $W$, $B = O(\log W)$ for $W \geq 2$.
