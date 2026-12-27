@@ -3,6 +3,7 @@
 import itertools
 import math
 import random
+from decimal import Decimal
 
 import pytest
 
@@ -110,7 +111,15 @@ class TestValidation:
         with pytest.raises(nx.NetworkXError, match="overflow"):
             func(G, 2, node_weight="weight")
 
-    @pytest.mark.parametrize("bad", [-1, -0.5, math.inf, math.nan, None, "2", 1j, []])
+    def test_numpy_complex_weight(self, func, worst, best):
+        np = pytest.importorskip("numpy")
+        G = weighted(nx.path_graph(3), [1, np.complex128(2 + 3j), 1])
+        with pytest.raises(nx.NetworkXError, match="finite and nonnegative"):
+            func(G, 2, node_weight="weight")
+
+    @pytest.mark.parametrize(
+        "bad", [-1, -0.5, math.inf, math.nan, Decimal("NaN"), None, "2", 1j, []]
+    )
     def test_bad_weight(self, func, worst, best, bad):
         G = nx.path_graph(4)
         G.nodes[1]["weight"] = bad
@@ -247,6 +256,16 @@ def test_weight_attributes(func, worst, best, kwargs, expected):
     G.edges[0, 1][None] = -1
     parts = func(G, 2, **kwargs)
     assert sorted(map(sorted, parts)) == expected
+
+
+@both
+def test_trivial_partitions(func, worst, best):
+    G = weighted(nx.path_graph(3), [Decimal("2.5"), 1, 3])
+    nx.set_edge_attributes(G, 10, "length")
+    assert func(G, 1, "weight", "length") == [frozenset(G)]
+    parts = func(G, 3, "weight", "length")
+    order = [2, 0, 1] if worst is max else [1, 0, 2]
+    assert parts == [frozenset([v]) for v in order]
 
 
 @both

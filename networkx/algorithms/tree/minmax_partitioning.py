@@ -29,6 +29,7 @@ part's weight by the same constant.
 import itertools
 import math
 import numbers
+from decimal import Decimal
 
 import networkx as nx
 
@@ -42,10 +43,10 @@ def _weight(w):
     """Validate a single weight; integers become exact Python ints."""
     if isinstance(w, numbers.Integral):
         w = int(w)  # fixed-width (e.g. numpy) integers could overflow
-    try:
-        valid = 0 <= w < math.inf
-    except (TypeError, ValueError):
-        valid = False
+    if isinstance(w, Decimal):
+        valid = w.is_finite() and w >= 0
+    else:
+        valid = isinstance(w, numbers.Real) and 0 <= w < math.inf
     if not valid:
         raise nx.NetworkXError(
             f"weights must be finite and nonnegative real numbers, got {w!r}"
@@ -205,7 +206,12 @@ def min_max_tree_partition(T, q, node_weight=None, edge_weight=None):
     and select both attributes.
 
     The optimal weight is found by bisection, using the greedy algorithm of
-    Kundu and Misra [1]_ to test each candidate weight.  The running time is
+    Kundu and Misra [1]_ to test each candidate weight. Merging a child
+    adds its remaining subtree weight plus the connecting edge weight.
+    Taking the smallest such sums first fits as many children as possible
+    under the bound and leaves the lightest part to pass to the parent.
+
+    The running time is
     $O(B n \log n)$, where $n$ is the number of nodes and $B$ is the number
     of candidates tested.
     For integer weights with total $W$, $B = O(\log W)$ for $W \geq 2$.
@@ -240,6 +246,12 @@ def min_max_tree_partition(T, q, node_weight=None, edge_weight=None):
     """
     root, parent, node_w, edge_w = _rooted_weights(T, node_weight, edge_weight)
     q = _validate_q(T, q)
+    if q == 1:
+        return [frozenset(T)]
+    if q == len(T):
+        nodes = sorted(T, key=node_w.get, reverse=True)
+        return [frozenset([v]) for v in nodes]
+
     order = [*reversed(parent), root]  # children before parents
     children = {v: [] for v in T}
     for v, u in parent.items():
@@ -340,7 +352,13 @@ def max_min_tree_partition(T, q, node_weight=None, edge_weight=None):
     and select both attributes.
 
     The optimal weight is found by bisection, using the greedy algorithm of
-    Perl and Schach [1]_ to test each candidate weight.  The running time is
+    Perl and Schach [1]_ to test each candidate weight. Once a subtree
+    reaches the threshold, cutting it off secures one qualifying part.
+    Keeping its parent edge could help the parent only by giving up that
+    part. A lighter subtree must merge with its parent, contributing both
+    its weight and the connecting edge weight.
+
+    The running time is
     $O(B n + q \log q)$, where $n$ is the number of nodes and $B$ is the
     number of candidates tested. Sorting the $q$ parts takes $O(q \log q)$.
     For integer weights with total $W$, $B = O(\log W)$ for $W \geq 2$.
@@ -375,6 +393,11 @@ def max_min_tree_partition(T, q, node_weight=None, edge_weight=None):
     """
     _, parent, node_w, edge_w = _rooted_weights(T, node_weight, edge_weight)
     q = _validate_q(T, q)
+    if q == 1:
+        return [frozenset(T)]
+    if q == len(T):
+        nodes = sorted(T, key=node_w.get)
+        return [frozenset([v]) for v in nodes]
 
     def probe(threshold):
         part = dict(node_w)  # weight of the part hanging from each node
