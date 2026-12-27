@@ -11,6 +11,7 @@ class WindowTree:
         self.parent = parent
         self.children = _children(root, parent)
         self.total = weights.copy()
+        self.max_weight = max(weights.values())
         for v, u in reversed(list(parent.items())):
             self.total[u] += self.total[v]
 
@@ -19,15 +20,27 @@ class WindowTree:
         lower = max(0, lower)
         if lower > upper:
             return None if witness else False
+        W = self.total[self.root]
+        if not q*lower <= W <= q*upper:
+            return None if witness else False
+        if lower==0 and hasattr(self,"max_weight"):
+            if upper<self.max_weight:
+                return None if witness else False
+            cuts=_minmax_probe(self,upper)
+            if len(cuts)>=q:
+                return None if witness else False
+            return _extend_cuts(self,cuts,q) if witness else True
+        if upper>=W:
+            cuts,count=_maxmin_probe(self,lower)
+            if count<q:
+                return None if witness else False
+            return cuts[:q-1] if witness else True
         # Only visit subtrees capable of containing a closed component.
         order = [self.root]
         active = {}
         for v in order:
             active[v] = [c for c in self.children[v] if self.total[c] >= lower]
             order.extend(active[v])
-        W = self.total[self.root]
-        if not q*lower <= W <= q*upper:
-            return None if witness else False
         tables = {}
         for v in reversed(order):
             w = self.total[v] - sum(self.total[c] for c in active[v])
@@ -138,11 +151,16 @@ def _reweighted(tree,numerator,denominator=1):
     view=object.__new__(WindowTree)
     view.root,view.parent,view.children=tree.root,tree.parent,tree.children
     view.total=_TotalsView(tree.total,numerator,denominator)
+    if denominator==1 and hasattr(tree,"max_weight"):
+        view.max_weight=tree.max_weight*numerator
     return view
 
 
-def _maxdev_cuts(tree,max_weight,q):
-    return _maxdev_tree(_reweighted(tree,q),q*max_weight,q)
+def _maxdev_cuts(tree,max_weight,q,bounds=None):
+    if bounds is not None:
+        M,m,a,b=bounds
+        bounds=(q*M,q*m,a,b)
+    return _maxdev_tree(_reweighted(tree,q),q*max_weight,q,bounds)
 
 
 def _scale(weights, q=1):
@@ -159,21 +177,65 @@ def max_absolute_deviation(root, parent, weights, q):
     return _maxdev_tree(tree,max(scaled.values()),q)
 
 
-def _maxdev_tree(tree,maxw,q):
-    W = tree.total[tree.root]
-    mean = W//q
-    lo = max(0,maxw-mean)
-    hi = min(W,max(lo,maxw))
-    while not tree.solve(q,mean-hi,mean+hi):
-        lo = hi+1
-        hi = min(W,2*hi+1)
-    while lo < hi:
-        mid = (lo+hi)//2
-        if tree.solve(q,mean-mid,mean+mid):
-            hi = mid
+def _maxdev_tree(tree,maxw,q,bounds=None):
+    W=tree.total[tree.root]
+    mean=W//q
+    lo=max(0,maxw-mean)
+    # If M>=2A the negative deviation can never dominate the positive
+    # deviation. A heavy vertex alone certifies this condition.
+    if lo>=mean:
+        return bounds[2] if bounds is not None else _minimum_maximum(tree,q,maxw)[1]
+
+    def probe(d,witness=False):
+        return tree.solve(q,mean-d,mean+d,witness)
+
+    # Since all vertex weights have been multiplied by q, an attainable
+    # deviation has one of two residues modulo q. Search only these.
+    residues=(mean%q,(-mean)%q)
+    def next_value(d):
+        return min(d+(r-d)%q for r in residues)
+    def previous_value(d):
+        return max(d-(d-r)%q for r in residues)
+
+    if bounds is not None or q>=64 or 2*maxw>=mean:
+        # Reuse greedy bounds near the heavy-outlet regime.
+        M,m,a,b=bounds if bounds is not None else _extreme_bounds(tree,q,maxw)
+        if M>=2*mean:
+            return a
+        lo=max(M-mean,mean-m)
+        hi,witness=min(((max(abs(x-mean) for x in _part_weights(tree,c)),c)
+                        for c in (a,b)),key=lambda pair:pair[0])
+        if hi==lo:
+            return witness
+        if probe(lo):
+            return probe(lo,True)
+        # Locate a nearby feasible value without spending broad-window
+        # probes when the rigorous greedy lower bound is already tight.
+        origin=lo
+        lo=next_value(lo+1)
+        step=q
+        while lo<hi:
+            trial=min(hi,next_value(origin+step))
+            if trial>=hi:
+                break
+            if probe(trial):
+                hi=trial
+                break
+            lo=next_value(trial+1)
+            step*=2
+    else:
+        lo=next_value(lo)
+        hi=next_value(min(W,max(lo,maxw)))
+        while not probe(hi):
+            lo=next_value(hi+1)
+            hi=next_value(min(W,2*hi+1))
+    while lo<hi:
+        mid=previous_value((lo+hi)//2)
+        if probe(mid):
+            hi=mid
         else:
-            lo = mid+1
-    return tree.solve(q,mean-lo,mean+lo,True)
+            lo=next_value(mid+1)
+    return probe(lo,True)
 
 
 def _part_weights(tree, cuts):
@@ -231,7 +293,17 @@ def _maxmin_probe(tree, L):
     return cuts, len(cuts)+(loads[tree.root]>=L)
 
 
-def _extreme_bounds(tree, q, max_node):
+def _extend_cuts(tree,cuts,q):
+    if len(cuts)<q-1:
+        from itertools import islice
+        already=set(cuts)
+        edges=(tree.parent.items() if hasattr(tree.parent,"items") else
+               ((v,u) for v,u in enumerate(tree.parent) if u!=-1))
+        cuts.extend(islice((e for e in edges if e not in already),q-1-len(cuts)))
+    return cuts
+
+
+def _minimum_maximum(tree,q,max_node):
     W=tree.total[tree.root]
     lo,hi=max(max_node,(W+q-1)//q),W
     while lo<hi:
@@ -240,14 +312,12 @@ def _extreme_bounds(tree, q, max_node):
             hi=mid
         else:
             lo=mid+1
-    M=lo
-    minmax=_minmax_probe(tree,M)
-    if len(minmax)<q-1:
-        already=set(minmax)
-        from itertools import islice
-        edges=(tree.parent.items() if hasattr(tree.parent,"items") else
-               ((v,u) for v,u in enumerate(tree.parent) if u!=-1))
-        minmax.extend(islice((e for e in edges if e not in already),q-1-len(minmax)))
+    return lo,_extend_cuts(tree,_minmax_probe(tree,lo),q)
+
+
+def _extreme_bounds(tree,q,max_node):
+    W=tree.total[tree.root]
+    M,minmax=_minimum_maximum(tree,q,max_node)
     lo,hi=0,W//q
     while lo<hi:
         mid=(lo+hi+1)//2
@@ -274,7 +344,7 @@ def minimum_range(root, parent, weights, q, *, epsilon=None, stats=None):
 def _range_tree(tree,max_node,q,*,epsilon=None,stats=None):
     W=tree.total[tree.root]
     M,m,minmax,maxmin=_extreme_bounds(tree,q,max_node)
-    devcuts=_maxdev_cuts(tree,max_node,q)
+    devcuts=_maxdev_cuts(tree,max_node,q,(M,m,minmax,maxmin))
     partitions=[(cuts,_part_weights(tree,cuts)) for cuts in (minmax,maxmin,devcuts)]
     best,best_cuts=min(((max(p)-min(p),cuts) for cuts,p in partitions),
                        key=lambda pair:pair[0])
