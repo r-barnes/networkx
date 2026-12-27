@@ -55,10 +55,14 @@ def main():
             accum = w.copy()
             for v, u in reversed(list(parent.items())):
                 accum[u] += accum[v]
+            unit = dict.fromkeys(w, 1)
+            for v, u in reversed(list(parent.items())):
+                unit[u] += unit[v]
             for q in range(1, n + 1):
                 check(0, parent, w, q)
                 check(0, parent, accum, q)
-                count += 2
+                check(0, parent, unit, q)
+                count += 3
             # Rational maximum deviation and fixed edge choices.
             rational = {v: Fraction(w[v], rng.randrange(1, 9)) for v in w}
             q = rng.randrange(1, n + 1)
