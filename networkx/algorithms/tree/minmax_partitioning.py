@@ -124,10 +124,10 @@ def min_max_tree_partition(T, q, node_weight=None, edge_weight=None):
     Removes ``q - 1`` edges from the tree `T` so that the heaviest of the
     resulting `q` connected parts is as light as possible.
 
-    By default, a part's weight is its number of nodes. Specify at most
-    one of `node_weight` and `edge_weight` to sum node or edge weights
-    instead. Only edges within a part count, so a singleton has edge
-    weight zero.
+    By default, a part's weight is its number of nodes. Specify one or the
+    other of `node_weight` and `edge_weight` to sum node or edge weights
+    instead. If edges are used as weights, only uncut edges (those within a part)
+    count.
 
     Parameters
     ----------
@@ -256,10 +256,10 @@ def max_min_tree_partition(T, q, node_weight=None, edge_weight=None):
     Removes ``q - 1`` edges from the tree `T` so that the lightest of the
     resulting `q` connected parts is as heavy as possible.
 
-    By default, a part's weight is its number of nodes. Specify at most
-    one of `node_weight` and `edge_weight` to sum node or edge weights
-    instead. Only edges within a part count, so a singleton has edge
-    weight zero.
+    By default, a part's weight is its number of nodes. Specify one or the
+    other of `node_weight` and `edge_weight` to sum node or edge weights
+    instead. If edges are used as weights, only uncut edges (those within a part)
+    count.
 
     Parameters
     ----------
