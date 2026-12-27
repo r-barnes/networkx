@@ -1,4 +1,4 @@
-import Equipartition
+import Additive
 
 namespace FlowBounds
 
@@ -86,5 +86,31 @@ theorem accumulated_bound (C : Nat) (t : Flow) (h : bounded C t) :
   rw [accumulated_total]
   have hb := mass_bound C t h
   omega
+
+def rootWeight : FoldTree → Int
+  | .leaf w => w
+  | .attach p _ => rootWeight p
+
+theorem rootWeight_addRoot (d : Int) (t : FoldTree) :
+    rootWeight (addRoot d t) = rootWeight t+d := by
+  induction t with
+  | leaf w => rfl
+  | attach p c ip ic => exact ip
+
+theorem accumulated_root (t : Flow) : rootWeight (accumulated t) = (discharge t : Int) := by
+  induction t with
+  | leaf s => rfl
+  | attach p c ip ic => simp [accumulated,rootWeight,rootWeight_addRoot,ip,discharge]
+
+theorem addRoot_nonnegative (d : Int) (hd : 0 ≤ d) (t : FoldTree)
+    (h : Additive.nonnegative t) : Additive.nonnegative (addRoot d t) := by
+  induction t with
+  | leaf w => simp [Additive.nonnegative,addRoot] at *; omega
+  | attach p c ip ic => exact ⟨ip h.1,h.2⟩
+
+theorem accumulated_nonnegative (t : Flow) : Additive.nonnegative (accumulated t) := by
+  induction t with
+  | leaf s => simp [accumulated,Additive.nonnegative]
+  | attach p c ip ic => exact ⟨addRoot_nonnegative _ (by omega) _ ip,ic⟩
 
 end FlowBounds
