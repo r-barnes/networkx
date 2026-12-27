@@ -135,4 +135,27 @@ theorem keep_query {h l u b c : Int} {P C R : Weights}
   obtain ⟨y,hy,hyl,hyu⟩ := (wide_hits hh (by omega) hc).mpr hi
   exact ⟨x,y,hx,hy,by omega,by omega⟩
 
+-- If a min-max optimum M is at least twice the mean A, then
+-- optimizing maximum absolute deviation is exactly the min-max problem.
+theorem heavy_minmax_upper {M A x : Int} (h : 2*A ≤ M)
+    (hx : 0 ≤ x) (hu : x ≤ M) :
+    max (x-A) (A-x) ≤ M-A := by omega
+
+theorem heavy_minmax_lower {M A x : Int} (h : M ≤ x) :
+    M-A ≤ max (x-A) (A-x) := by omega
+
+-- After scaling node weights by q, candidate deviations occupy only
+-- two residue classes, so skipping other lattice points is exact.
+theorem deviation_residue (q x A : Int) :
+    (max (q*x-A) (A-q*x)) % q = A % q ∨
+    (max (q*x-A) (A-q*x)) % q = (-A) % q := by
+  by_cases h : q*x-A ≤ A-q*x
+  · left
+    rw [Int.max_eq_right h,Int.sub_emod,Int.mul_emod_right,Int.sub_zero,Int.emod_emod]
+  · right
+    rw [Int.max_eq_left (by omega),Int.sub_emod,Int.mul_emod_right]
+    have he := Int.sub_emod 0 A q
+    simp at he
+    simpa using he.symm
+
 end Scalability
