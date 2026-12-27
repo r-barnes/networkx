@@ -24,6 +24,74 @@ inductive Attain (f : Int → Nat) : FoldTree → State → Prop where
   | cut {p c a b} : Attain f p a → Attain f c b →
       Attain f (.attach p c) (cut f a b)
 
+-- Explicit component-weight semantics for the closed components. This
+-- separates the objective from the DP state representation.
+def costSum (f : Int → Nat) (xs : List Int) : Nat :=
+  (xs.map f).sum
+
+theorem costSum_append (f : Int → Nat) (xs ys : List Int) :
+    costSum f (xs ++ ys) = costSum f xs + costSum f ys := by
+  induction xs with
+  | nil => simp [costSum]
+  | cons a as ih => simp [costSum] at *; omega
+
+theorem int_sum_append (xs ys : List Int) : (xs ++ ys).sum = xs.sum + ys.sum := by
+  induction xs with
+  | nil => simp
+  | cons a as ih => simp [ih]; omega
+
+theorem attainable_components {f : Int → Nat} {t : FoldTree} {s : State}
+    (h : Attain f t s) :
+    ∃ xs : List Int, xs.length = s.cuts ∧ xs.sum + s.mass = Equipartition.total t ∧
+      costSum f xs = s.cost := by
+  induction h with
+  | leaf w => exact ⟨[],by simp,by simp [Equipartition.total],by simp [costSum]⟩
+  | @keep p c a b ha hb ia ib =>
+    obtain ⟨xs,hx,hmx,hcx⟩ := ia
+    obtain ⟨ys,hy,hmy,hcy⟩ := ib
+    refine ⟨xs ++ ys,by simp [keep,hx,hy],?_,?_⟩
+    · simp only [keep,int_sum_append,Equipartition.total]
+      omega
+    · simp [keep,costSum_append,hcx,hcy]
+  | @cut p c a b ha hb ia ib =>
+    obtain ⟨xs,hx,hmx,hcx⟩ := ia
+    obtain ⟨ys,hy,hmy,hcy⟩ := ib
+    refine ⟨xs ++ ys ++ [b.mass],by simp [cut,hx,hy,Nat.add_assoc],?_,?_⟩
+    · simp only [cut,int_sum_append,List.sum_cons,List.sum_nil,Int.add_zero,Equipartition.total]
+      omega
+    · rw [costSum_append,costSum_append,hcx,hcy]
+      simp [cut,costSum]
+
+def nonnegative : FoldTree → Prop
+  | .leaf w => 0 ≤ w
+  | .attach p c => nonnegative p ∧ nonnegative c
+
+theorem total_nonnegative (t : FoldTree) (h : nonnegative t) :
+    0 ≤ Equipartition.total t := by
+  induction t with
+  | leaf w => exact h
+  | attach p c ip ic =>
+    have hp := ip h.1
+    have hc := ic h.2
+    simp only [Equipartition.total]
+    omega
+
+theorem mass_bound {f : Int → Nat} {t : FoldTree} {s : State}
+    (h : Attain f t s) (hn : nonnegative t) :
+    0 ≤ s.mass ∧ s.mass ≤ Equipartition.total t := by
+  induction h with
+  | leaf w => exact ⟨hn,by simp [Equipartition.total]⟩
+  | @keep p c a b ha hb ia ib =>
+    have hp := ia hn.1
+    have hc := ib hn.2
+    simp only [keep,Equipartition.total]
+    omega
+  | @cut p c a b ha hb ia ib =>
+    have hp := ia hn.1
+    have hc := total_nonnegative c hn.2
+    simp only [cut,Equipartition.total]
+    omega
+
 def dominates (a b : State) : Prop :=
   a.cuts = b.cuts ∧ a.mass = b.mass ∧ a.cost ≤ b.cost
 
@@ -221,6 +289,16 @@ theorem table_complete {f : Int → Nat} {t : FoldTree} {s : State}
     exact ⟨r,hr,dom_trans hdr hd⟩
 
 def close (f : Int → Nat) (s : State) : Nat := s.cost + f s.mass
+
+theorem closed_components {f : Int → Nat} {t : FoldTree} {s : State}
+    (h : Attain f t s) :
+    ∃ xs : List Int, xs.length = s.cuts+1 ∧ xs.sum = Equipartition.total t ∧
+      costSum f xs = close f s := by
+  obtain ⟨xs,hx,hm,hc⟩ := attainable_components h
+  refine ⟨xs ++ [s.mass],by simp [hx],?_,?_⟩
+  · simpa [int_sum_append] using hm
+  · rw [costSum_append,hc]
+    simp [costSum,close]
 
 def feasible (f : Int → Nat) (q : Nat) (t : FoldTree) (budget : Nat) : Bool :=
   (table f q t).any fun s => s.cuts+1 = q ∧ close f s ≤ budget
