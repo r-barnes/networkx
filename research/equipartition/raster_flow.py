@@ -1,5 +1,6 @@
 """Memory-mapped D8 direction/total arrays for the existing skeleton solvers."""
 import mmap
+from functools import lru_cache
 from pathlib import Path
 
 from scalable import WindowTree
@@ -30,16 +31,31 @@ class _RasterParent(_RasterLinks):
 
 
 class _RasterChildren(_RasterLinks):
+    def __init__(self, rows, cols, directions, cache_size):
+        super().__init__(rows,cols,directions)
+        self._cached = lru_cache(maxsize=cache_size)(self._collect)
+
+    def _collect(self, v):
+        r,c = divmod(v,self.cols)
+        result=[]
+        for d,(dr,dc) in enumerate(OFFSETS):
+            rr,cc=r+dr,c+dc
+            if 0<=rr<self.rows and 0<=cc<self.cols:
+                u=rr*self.cols+cc
+                if self.directions[u]==(d+4)%8:
+                    result.append(u)
+        return tuple(result)
+
     def __getitem__(self, v):
-        for d in range(8):
-            c = self.neighbor(v,d)
-            if c != -1 and self.directions[c] == (d+4)%8:
-                yield c
+        return self._cached(v)
+
+    def clear(self):
+        self._cached.cache_clear()
 
 
 class RasterFlowTree(WindowTree):
     """Open arrays produced by raster_accum; trust its validated metadata."""
-    def __init__(self, rows, cols, directions, totals, *, root, max_weight):
+    def __init__(self, rows, cols, directions, totals, *, root, max_weight, cache_size=131072):
         n = rows*cols
         if n <= 0 or Path(directions).stat().st_size != n or Path(totals).stat().st_size != 8*n:
             raise ValueError("raster file size mismatch")
@@ -49,12 +65,13 @@ class RasterFlowTree(WindowTree):
             self._totals = mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
         self.total = memoryview(self._totals).cast("Q")
         self.parent = _RasterParent(rows,cols,self._directions)
-        self.children = _RasterChildren(rows,cols,self._directions)
+        self.children = _RasterChildren(rows,cols,self._directions,cache_size)
         self.root, self.max_weight = root, max_weight
         if self.parent[root] != -1:
             raise ValueError("invalid root metadata")
 
     def close(self):
+        self.children.clear()
         self.total.release()
         self._totals.close()
         self._directions.close()
