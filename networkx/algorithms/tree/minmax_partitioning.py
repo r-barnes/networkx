@@ -209,9 +209,8 @@ def min_max_tree_partition(
     Kundu and Misra [1]_ to test each candidate weight.  The running time is
     $O(B n \log n)$, where $n$ is the number of nodes and $B$ is the number
     of candidates tested.
-    For integer weights with total $W$, $B = O(\log(W + 2))$.
-    If all connected subtrees have the same weight, including when
-    $W = 0$, the initial bounds coincide and no bisection is needed.
+    For integer weights with total $W$, $B = O(\log W)$ for $W \geq 2$.
+    If $W$ is 0 or 1, at most one bisection step is needed.
 
     The search uses no tolerance.  If every weight is an integer, the
     arithmetic is exact at any magnitude and the result is optimal.
@@ -363,9 +362,8 @@ def max_min_tree_partition(
     Perl and Schach [1]_ to test each candidate weight.  The running time is
     $O(B n + q \log q)$, where $n$ is the number of nodes and $B$ is the
     number of candidates tested. Sorting the $q$ parts takes $O(q \log q)$.
-    For integer weights with total $W$, $B = O(\log(W + 2))$.
-    If all connected subtrees have the same weight, including when
-    $W = 0$, the initial bounds coincide and no bisection is needed.
+    For integer weights with total $W$, $B = O(\log W)$ for $W \geq 2$.
+    If $W$ is 0 or 1, at most one bisection step is needed.
 
     The search uses no tolerance.  If every weight is an integer, the
     arithmetic is exact at any magnitude and the result is optimal.
