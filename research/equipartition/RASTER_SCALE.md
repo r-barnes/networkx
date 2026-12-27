@@ -151,3 +151,43 @@ and exact range in 85.48 s. Both use the tiled output, without a
 materialized graph. These were measured before adding the optional
 bounded child-neighbor cache (131,072 entries by default), which
 avoids repeated D8 neighbor enumeration on shared probe skeletons.
+
+## Applying to an existing direction raster
+
+For an already flow-corrected raster with the byte direction encoding above:
+
+    ./raster_accum tiled ROWS COLS flow.bin totals.bin 512 > metadata.txt
+    python partition_raster.py ROWS COLS flow.bin totals.bin metadata.txt 100 maxdev cuts.txt --labels partition.bin
+
+The command accepts objectives maxdev, range, L1 and squared.
+An optional --epsilon selects the previously documented relative
+approximation schemes for range/L1/squared; the default is exact.
+The CLI checks the metadata cell count/root mass, returns cut roots and
+can run the native labeling pass. All four CLI paths and their output
+labels were smoke-tested on a 10x10 raster.
+
+## Completed billion-cell run
+
+All four exact solvers and the final full raster-label export completed
+on the same 1,000,014,129-cell input, q=100, with tile side 512.
+
+| Stage | Time |
+|---|---:|
+| Routing | 15.48 s |
+| Tiled accumulation | 81.48 s |
+| Exact maximum absolute deviation | 57.19 s |
+| Exact range minimization | 85.48 s |
+| Exact total absolute deviation | 55.44 s |
+| Exact squared deviations | 84.95 s |
+| Full uint8 partition label raster (squared-optimal) | 25.55 s |
+
+Peak Python RSS 2,374.86 MiB; native child peak RSS 5,988.98 MiB
+(including mapped pages). The completed label file was 1,000,014,129
+bytes. Each optimization returned 99 cut edges. The native process
+peaks and Python process peaks did not occur concurrently, except for
+the Python process waiting for labeling. All large benchmark arrays
+were temporary and deleted automatically after the run.
+
+Each time is a measured single run on this synthetic DEM, before
+the optional cache and weighted-input extension; real DEMs, larger
+q, different tile sizes and slower disks need independent benchmarks.
