@@ -90,6 +90,12 @@ def main():
         d.write_bytes(bytes([8,2,6]))
         result=subprocess.run([exe,"accumulate","1","3",d,t,s],capture_output=True)
         assert result.returncode!=0
+        d.write_bytes(bytes([8]+[6]*299))
+        roots=base/"cuts"; labels=base/"labels"
+        roots.write_text("".join(f"{v}\n" for v in range(1,300)))
+        subprocess.run([exe,"label","1","300",d,roots,labels,"0"],check=True)
+        ids=array("H");ids.frombytes(labels.read_bytes())
+        assert list(ids)==list(range(300))
     print(cases,"raster objective comparisons passed; totals and links also checked")
 
 if __name__=="__main__":
