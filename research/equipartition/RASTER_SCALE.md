@@ -53,6 +53,27 @@ order. The outlet component is 0 and the others are 1..q-1. It produces
 uint8 labels for q<=256, uint16 for q<=65536, otherwise uint32. The
 result is a full partition raster, not just the cut list.
 
+## Relationship to Barnes (2017)
+
+The tiling/outline-graph decomposition is the same basic approach as Richard
+Barnes (2017), ["Parallel non-divergent flow accumulation for trillion cell
+digital elevation models on desktops or clusters"](https://doi.org/10.1016/j.envsoft.2017.02.022),
+*Environmental Modelling & Software* 92, 202–212. That paper computes local
+tile accumulation, links tile perimeter cells, solves the global perimeter
+flow graph, and propagates the resulting offsets back through each tile.
+It already demonstrated ordinary accumulation on two trillion cells.
+The present prototype independently re-derived this architecture; it is not
+a new general-purpose tiled flow-accumulation algorithm.
+
+The application-specific extension here is to propagate the pair (a,B),
+where B is the sum of accumulated vertex weights over an upstream subtree,
+rather than a alone. Boundary links also retain the path length so their
+transfer is (a,B) -> (a,B+length*a). This provides the exact subtree totals
+required for equipartition, in the same tile/outline architecture. The
+extension is serial in the current prototype, unlike the published
+MPI implementation; no novelty or performance priority over related
+accumulation methods is claimed.
+
 ## Exact tiled accumulation
 
 Let a(v) be ordinary accumulated flow and B(v) the sum of accumulated
