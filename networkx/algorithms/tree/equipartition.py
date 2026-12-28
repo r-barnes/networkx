@@ -6,7 +6,12 @@ from math import isqrt, lcm
 
 import networkx as nx
 from networkx.algorithms.tree.minmax_partitioning import (
+    _children,
+    _extend_cuts,
+    _maxmin_probe,
+    _minmax_probe,
     _rooted_weights,
+    _search,
     _sorted_parts,
     _validate_q,
 )
@@ -17,13 +22,6 @@ __all__ = [
     "min_total_absolute_deviation_tree_partition",
     "min_sum_squared_deviation_tree_partition",
 ]
-
-
-def _children(root, parent):
-    children = {v: [] for v in (*parent, root)}
-    for v, u in parent.items():
-        children[u].append(v)
-    return children
 
 
 def _compress(spans, width, upper):
@@ -46,7 +44,7 @@ def _hits(spans, lower, upper):
     return any(lo <= upper and hi >= lower for lo, hi in spans)
 
 
-class _WindowTree:
+class _Tree:
     def __init__(self, root, parent, weights):
         self.weights = weights
         self.root = root
@@ -54,117 +52,134 @@ class _WindowTree:
         self.children = _children(root, parent)
         self.total = weights.copy()
         self.max_weight = max(weights.values())
-        for v, u in reversed(list(parent.items())):
+        for v, u in reversed(parent.items()):
             self.total[u] += self.total[v]
+
+    def contract(self, lower):
+        """Keep subtrees that can contain a part of weight at least lower."""
+        order = [self.root]
+        children = {}
+        for v in order:
+            children[v] = [c for c in self.children[v] if self.total[c] >= lower]
+            order.extend(children[v])
+        return children
+
+    def greedy(self, q, threshold, minmax):
+        if minmax:
+            return _minmax_probe(
+                self.root, self.children, self.weights, {}, q, threshold, self.total
+            )
+        children = self.contract(threshold)
+        parent = {c: v for v, cs in children.items() for c in cs}
+        weights = {
+            v: self.total[v] - sum(self.total[c] for c in cs)
+            for v, cs in children.items()
+        }
+        cuts, value = _maxmin_probe(parent, weights, {}, q, threshold)
+        # Contracted light subtrees may become cuttable at lower thresholds.
+        return cuts, threshold - 1 if cuts is None else value
+
+    def fold(self, lower, initial, merge, trace=False):
+        """Fold rooted subtrees, retaining intermediate tables only for traceback."""
+        children = self.contract(lower)
+        tables = {}
+        for v, cs in reversed(children.items()):
+            B = self.total[v] - sum(self.total[c] for c in cs)
+            table = initial(B)
+            if trace:
+                stages = [table]
+            for c in cs:
+                B += self.total[c]
+                child = tables[c][-1] if trace else tables.pop(c)
+                table = merge(table, child, B, (c, v))
+                if trace:
+                    stages.append(table)
+            tables[v] = stages if trace else table
+        return tables, children
 
     def solve(self, q, lower, upper, witness=False):
         """Return feasibility, or a cut list (None if infeasible)."""
         lower = max(0, lower)
-        if lower > upper:
-            return None if witness else False
         W = self.total[self.root]
-        if not q * lower <= W <= q * upper:
+        if lower > upper or not q * lower <= W <= q * upper:
             return None if witness else False
-        if lower == 0:
-            if upper < self.max_weight:
+        if lower == 0 or upper >= W:
+            minmax = lower == 0
+            if minmax and upper < self.max_weight:
                 return None if witness else False
-            cuts = _minmax_probe(self, upper)
-            if len(cuts) >= q:
-                return None if witness else False
-            return _extend_cuts(self, cuts, q) if witness else True
-        if upper >= W:
-            cuts, count = _maxmin_probe(self, lower)
-            if count < q:
-                return None if witness else False
-            return cuts[: q - 1] if witness else True
-        # Only visit subtrees capable of containing a closed component.
-        order = [self.root]
-        active = {}
-        for v in order:
-            active[v] = [c for c in self.children[v] if self.total[c] >= lower]
-            order.extend(active[v])
-        # A table maps the number of closed parts to runs of possible
-        # weights of the open part containing the current vertex.
-        tables = {}
-        for v in reversed(order):
-            w = self.total[v] - sum(self.total[c] for c in active[v])
-            B = w
-            table = {0: [(w, w)]} if w <= upper else {}
-            if witness:
-                stages = [table]
-            for c in active[v]:
-                B += self.total[c]
-                child = tables[c][-1] if witness else tables.pop(c)
-                candidates = {}
-                for i, a in table.items():
-                    for j, b in child.items():
-                        if i + j < q:
-                            candidates.setdefault(i + j, []).extend(
-                                (x + z, y + t) for x, y in a for z, t in b
-                            )
-                        if i + j + 1 < q and _hits(b, lower, upper):
-                            candidates.setdefault(i + j + 1, []).extend(a)
-                table = {}
-                for k, spans in candidates.items():
-                    # The unfinished part plus all unprocessed mass must
-                    # fund exactly q-k final components. Never clip a span.
-                    min_open = max(0, (q - k) * lower - (W - B))
-                    max_open = min(upper, (q - k) * upper - (W - B))
-                    s = [
-                        span
-                        for span in _compress(spans, upper - lower, max_open)
-                        if span[1] >= min_open
-                    ]
-                    if s:
-                        table[k] = s
-                if witness:
-                    stages.append(table)
-            tables[v] = stages if witness else table
+            cuts, _ = self.greedy(q, upper if minmax else lower, minmax)
+            if not witness:
+                return cuts is not None
+            if cuts is not None:
+                return _extend_cuts(self.parent, cuts, q) if minmax else cuts[: q - 1]
+            return None
+
+        # Table: number of closed parts -> spans of possible open masses.
+        def initial(w):
+            return {0: [(w, w)]} if w <= upper else {}
+
+        def merge(table, child, B, edge):
+            candidates = {}
+            for i, a in table.items():
+                for j, b in child.items():
+                    if i + j < q:
+                        candidates.setdefault(i + j, []).extend(
+                            (x + z, y + t) for x, y in a for z, t in b
+                        )
+                    if i + j + 1 < q and _hits(b, lower, upper):
+                        candidates.setdefault(i + j + 1, []).extend(a)
+            result = {}
+            for k, spans in candidates.items():
+                # Open mass and unprocessed mass must fund q-k parts.
+                # Never clip a span.
+                min_open = max(0, (q - k) * lower - (W - B))
+                max_open = min(upper, (q - k) * upper - (W - B))
+                kept = [
+                    span
+                    for span in _compress(spans, upper - lower, max_open)
+                    if span[1] >= min_open
+                ]
+                if kept:
+                    result[k] = kept
+            return result
+
+        tables, active = self.fold(lower, initial, merge, witness)
         final = tables[self.root][-1] if witness else tables[self.root]
         if not _hits(final.get(q - 1, []), lower, upper):
             return None if witness else False
         if not witness:
             return True
 
-        # Iterative traceback. Each goal is a stage, count and query window.
-        # A keep first retrieves a parent mass, then shifts the child's query.
-        # A cut retrieves both independent goals and returns the parent mass.
+        # Recover a feasible open mass for each query. A keep first
+        # recovers a parent mass, then shifts the child's query.
         cuts = []
-        stack = [("goal", self.root, len(active[self.root]), q - 1, lower, upper)]
-        values = []
+
+        def recover(v, stage, k, lo, hi):
+            if stage == 0:
+                return tables[v][0][0][0][0]
+            c = active[v][stage - 1]
+            i, j, span = _transition(
+                tables[v][stage - 1], tables[c][-1], k, lo, hi, lower, upper
+            )
+            if span is None:
+                cuts.append((c, v))
+                yield (c, len(active[c]), j, lower, upper)
+                return (yield (v, stage - 1, i, lo, hi))
+            a, b = span
+            x = yield (v, stage - 1, i, lo - b, hi - a)
+            return x + (yield (c, len(active[c]), j, lo - x, hi - x))
+
+        # Explicit generator stack avoids Python's recursion limit.
+        stack = [recover(self.root, len(active[self.root]), q - 1, lower, upper)]
+        mass = None
         while stack:
-            task = stack.pop()
-            match task:
-                case ("goal", v, stage, k, lo, hi):
-                    if stage == 0:
-                        x = tables[v][0][0][0][0]
-                        assert lo <= x <= hi
-                        values.append(x)
-                        continue
-                    c = active[v][stage - 1]
-                    p, child = tables[v][stage - 1], tables[c][-1]
-                    choice = _transition(p, child, k, lo, hi, lower, upper)
-                    assert choice is not None
-                    i, j, span = choice
-                    if span is None:
-                        cuts.append((c, v))
-                        stack.append(("discard",))
-                        stack.append(("goal", c, len(active[c]), j, lower, upper))
-                        stack.append(("goal", v, stage - 1, i, lo, hi))
-                    else:
-                        a, b = span
-                        stack.append(("keep", c, j, lo, hi))
-                        stack.append(("goal", v, stage - 1, i, lo - b, hi - a))
-                case ("keep", c, j, lo, hi):
-                    x = values.pop()
-                    stack.append(("add", x))
-                    stack.append(("goal", c, len(active[c]), j, lo - x, hi - x))
-                case ("add", x):
-                    values.append(x + values.pop())
-                case ("discard",):
-                    values.pop()
-        assert len(values) == 1 and lower <= values[0] <= upper
-        assert len(cuts) == q - 1
+            try:
+                stack.append(recover(*stack[-1].send(mass)))
+                mass = None
+            except StopIteration as done:
+                mass = done.value
+                stack.pop()
+        assert lower <= mass <= upper and len(cuts) == q - 1
         return cuts
 
 
@@ -200,109 +215,61 @@ def _part_weights(tree, cuts):
     return list(masses.values())
 
 
-def _minmax_probe(tree, U):
-    order = [tree.root]
-    for v in order:
-        order.extend(c for c in tree.children[v] if tree.total[c] > U)
-    loads = {}
-    cuts = []
-    for v in reversed(order):
-        w = tree.total[v] - sum(tree.total[c] for c in tree.children[v])
-        for x, c in sorted(
-            ((loads.get(c, tree.total[c]), c) for c in tree.children[v]),
-            key=lambda pair: pair[0],
-        ):
-            if w + x <= U:
-                w += x
-            else:
-                cuts.append((c, v))
-        loads[v] = w
-    return cuts
-
-
-def _maxmin_probe(tree, L):
-    order = [tree.root]
-    for v in order:
-        order.extend(c for c in tree.children[v] if tree.total[c] >= L)
-    loads = {}
-    cuts = []
-    for v in reversed(order):
-        w = tree.total[v] - sum(tree.total[c] for c in tree.children[v] if c in loads)
-        for c in tree.children[v]:
-            if c in loads:
-                x = loads[c]
-                if x >= L:
-                    cuts.append((c, v))
-                else:
-                    w += x
-        loads[v] = w
-    return cuts, len(cuts) + (loads[tree.root] >= L)
-
-
-def _extend_cuts(tree, cuts, q):
-    if len(cuts) < q - 1:
-        already = set(cuts)
-        edges = tree.parent.items()
-        cuts.extend(islice((e for e in edges if e not in already), q - 1 - len(cuts)))
-    return cuts
-
-
-def _minimum_maximum(tree, q, max_node):
+def _extreme_bounds(tree, q):
     W = tree.total[tree.root]
-    lo, hi = max(max_node, (W + q - 1) // q), W
+
+    def upper_probe(x):
+        return tree.greedy(q, x, True)
+
+    def lower_probe(x):
+        return tree.greedy(q, x, False)
+
+    a = _search(upper_probe, [], W, max(tree.max_weight, (W + q - 1) // q))
+    _extend_cuts(tree.parent, a, q)
+    b = _search(
+        lower_probe,
+        list(reversed(tree.parent.items())),
+        min(tree.weights.values()),
+        W // q,
+    )
+    b = b[: q - 1]
+    return max(_part_weights(tree, a)), min(_part_weights(tree, b)), a, b
+
+
+def _first_true(lo, hi, probe):
+    """First feasible integer in [lo, hi], given a feasible hi."""
     while lo < hi:
         mid = (lo + hi) // 2
-        if len(_minmax_probe(tree, mid)) < q:
+        if probe(mid):
             hi = mid
         else:
             lo = mid + 1
-    return lo, _extend_cuts(tree, _minmax_probe(tree, lo), q)
-
-
-def _extreme_bounds(tree, q, max_node):
-    W = tree.total[tree.root]
-    M, minmax = _minimum_maximum(tree, q, max_node)
-    lo, hi = 0, W // q
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if _maxmin_probe(tree, mid)[1] >= q:
-            lo = mid
-        else:
-            hi = mid - 1
-    m = lo
-    maxmin = _maxmin_probe(tree, m)[0][: q - 1]
-    return M, m, minmax, maxmin
+    return lo
 
 
 def _maxdev_cuts(tree, q, bounds=None):
-    scaled = _WindowTree(
-        tree.root, tree.parent, {v: q * w for v, w in tree.weights.items()}
-    )
     W = tree.total[tree.root]
-    M, m, a, b = (
-        bounds if bounds is not None else _extreme_bounds(tree, q, tree.max_weight)
-    )
+    M, m, a, b = _extreme_bounds(tree, q) if bounds is None else bounds
     lo = max(q * M - W, W - q * m)
-    hi, incumbent = min(
-        (
-            (max(abs(q * x - W) for x in _part_weights(tree, cuts)), cuts)
-            for cuts in (a, b)
-        ),
-        key=lambda pair: pair[0],
-    )
+
+    def deviation(cuts):
+        return max(abs(q * x - W) for x in _part_weights(tree, cuts))
+
+    incumbent = min((a, b), key=deviation)
+    hi = deviation(incumbent)
     if lo == hi:
         return incumbent
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if scaled.solve(q, W - mid, W + mid):
-            hi = mid
-        else:
-            lo = mid + 1
-    return scaled.solve(q, W - lo, W + lo, True)
+
+    # Component weights are integral, so round the two endpoints inward.
+    # This avoids constructing another copy of the tree with scaled weights.
+    def probe(d, witness=False):
+        return tree.solve(q, (W - d + q - 1) // q, (W + d) // q, witness)
+
+    return probe(_first_true(lo, hi, probe), True)
 
 
 def _range_cuts(tree, q):
-    M, m, a, b = _extreme_bounds(tree, q, tree.max_weight)
+    M, m, a, b = _extreme_bounds(tree, q)
     devcuts = _maxdev_cuts(tree, q, (M, m, a, b))
 
     def spread(cuts):
@@ -314,84 +281,84 @@ def _range_cuts(tree, q):
     W = tree.total[tree.root]
     D = max(abs(q * x - W) for x in _part_weights(tree, devcuts))
     bound = max(M - m, (D + q - 1) // q)
-    # Any improving minimum component weight lies in [M-best+1, m].
-    # Infeasibility of [lo, hi+best-1] rules out the entire interval.
-    stack = [(max(0, M - best + 1), m)]
-    while stack and best > bound:
-        lo, hi = stack.pop()
-        lo = max(lo, M - best + 1)
-        if lo > hi:
-            continue
-        cuts = tree.solve(q, lo, hi + best - 1, True)
-        if cuts is None:
-            continue
-        if lo == hi:
-            # Find the smallest feasible upper endpoint for this lower endpoint.
-            left, right = M, max(_part_weights(tree, cuts))
-            while left < right:
-                mid = (left + right) // 2
-                if tree.solve(q, lo, mid):
-                    right = mid
-                else:
-                    left = mid + 1
-            cuts = tree.solve(q, lo, left, True)
+    lower, upper = max(0, M - best + 1), M
+    while lower <= m and best > bound:
+        # If the lower endpoint excludes the negative optimal deviation,
+        # the window must contain the positive one instead.
+        if q * lower > W - D:
+            upper = max(upper, (W + D + q - 1) // q)
+            lower = max(lower, upper - best + 1)
+        limit = m + best - 1
+        if upper > limit:
+            break
+        # Minimum feasible upper endpoints are nondecreasing. Gallop
+        # from the previous one, then bisect the last gap.
+        start, step = upper, 1
+        while not tree.solve(q, lower, upper):
+            if upper == limit:
+                return incumbent
+            start = upper + 1
+            upper = min(limit, upper + step)
+            step *= 2
+        upper = _first_true(start, upper, lambda u: tree.solve(q, lower, u))
+        cuts = tree.solve(q, lower, upper, True)
         value = spread(cuts)
         if value < best:
             best, incumbent = value, cuts
-        if lo < hi:
-            mid = (lo + hi) // 2
-            stack.extend(((lo, mid), (mid + 1, hi)))
+        # Any skipped lower endpoint requires an upper endpoint < upper
+        # to improve the incumbent, which is impossible by monotonicity.
+        lower = max(lower + 1, upper - best + 1)
     return incumbent
 
 
-def _pareto_l1(table, q):
-    # For a fixed count, (closed overflow, closed overflow+q*open mass)
-    # is a sufficient two-coordinate dominance order.
-    result = {}
+def _lower_envelope(table, q, W, remaining, U, squared):
+    """Retain states minimizing closed cost + cost of the extended open part.
+
+    For each count, process open masses in decreasing order. Because the
+    penalty is convex, a smaller mass can overtake a larger one only once.
+    Store the first integer extension at which each state is optimal.
+    """
     groups = {}
     for (k, x), entry in table.items():
         groups.setdefault(k, []).append((x, entry))
-    for k, group in groups.items():
-        front = []
-        best = float("inf")
-        for x, entry in sorted(group, key=lambda item: item[0]):
-            if entry[0] < best:
-                best = entry[0]
-                front.append((x, entry))
-        best = float("inf")
-        for x, entry in reversed(front):
-            value = entry[0] + q * x
-            if value < best:
-                best = value
-                result[k, x] = entry
-    return result
-
-
-def _envelope_squared(table, q, W, remaining, U):
-    # a+(q*x-W+q*t)^2 differs from a line in t by a common quadratic.
-    # Retain precisely a lower envelope of those lines for integer t>=0.
     result = {}
-    groups = {}
-    for (k, x), entry in table.items():
-        groups.setdefault(k, []).append((x, entry))
     for k, group in groups.items():
+        if len(group) == 1:
+            x, entry = group[0]
+            result[k, x] = entry
+            continue
         hull = []
-        for x, entry in sorted(group, key=lambda item: item[0], reverse=True):
-            d = q * x - W
-            slope, intercept = 2 * q * d, entry[0] + d * d
+        for x, entry in sorted(group, key=lambda pair: pair[0], reverse=True):
             start = 0
             while hull:
-                old_slope, old_intercept, old_start, _, _ = hull[-1]
-                den = old_slope - slope
-                start = max(0, -((old_intercept - intercept) // den))
+                y, old, old_start = hull[-1]
+                # First t >= 0 with cost(x+t)+entry[0] <= cost(y+t)+old[0].
+                delta = entry[0] - old[0]
+                if squared:
+                    dx, dy = q * x - W, q * y - W
+                    start = max(
+                        0, -((dy * dy - dx * dx - delta) // (2 * q * (dy - dx)))
+                    )
+                # For positive-part cost the difference of the penalties
+                # rises from zero to q*(y-x), then stays constant.
+                elif delta <= 0:
+                    start = 0
+                elif delta > q * (y - x):
+                    start = float("inf")
+                    break
+                else:
+                    start = max(0, (W + delta + q - 1) // q - y)
                 if start > old_start:
                     break
                 hull.pop()
             if not hull:
                 start = 0
-            hull.append((slope, intercept, start, x, entry))
+            if start != float("inf"):
+                hull.append((x, entry, start))
+        # No improving completion can extend past the remaining total
+        # mass or the incumbent's component upper bound.
         tmax = min(remaining, max(0, U - min(x for x, _ in group)))
-        for _, _, start, x, entry in hull:
+        for x, entry, start in hull:
             if start > tmax:
                 break
             result[k, x] = entry
@@ -415,12 +382,6 @@ def _additive_cuts(tree, q, incumbent, squared):
     L = max(0, (W - dmax + q - 1) // q)
     U = (W + dmax) // q
 
-    order = [tree.root]
-    children = {}
-    for v in order:
-        children[v] = [c for c in tree.children[v] if tree.total[c] >= L]
-        order.extend(children[v])
-
     def promising(k, x, value, B):
         if k >= q or x > U or value >= E:
             return False
@@ -439,42 +400,35 @@ def _additive_cuts(tree, q, incumbent, squared):
             return d0 * d0 * (r - 1) + (S + d0) ** 2 < (E - value) * (r - 1)
         return True
 
-    tables = {}
-    for v in reversed(order):
-        B = tree.total[v] - sum(tree.total[c] for c in children[v])
-        table = {(0, B): (0, None)} if promising(0, B, 0, B) else {}
-        for c in children[v]:
-            child = tables.pop(c)
-            B += tree.total[c]
-            # Cutting a child removes dependence on its open mass. Precompute
-            # the cheapest closure once for every count.
-            closed = {}
+    def initial(B):
+        return {(0, B): (0, None)} if promising(0, B, 0, B) else {}
+
+    def merge(table, child, B, edge):
+        # The cheapest closure for each count is independent of the
+        # parent's state.
+        closed = {}
+        for (j, y), (b, pb) in child.items():
+            value = b + cost(y)
+            if j not in closed or value < closed[j][0]:
+                closed[j] = value, pb
+        merged = {}
+
+        def retain(k, x, value, pointer):
+            key = k, x
+            if (
+                promising(k, x, value, B)
+                and value < merged.get(key, (float("inf"),))[0]
+            ):
+                merged[key] = value, pointer
+
+        for (i, x), (a, pa) in table.items():
             for (j, y), (b, pb) in child.items():
-                value = b + cost(y)
-                if j not in closed or value < closed[j][0]:
-                    closed[j] = value, pb
-            merged = {}
-            for (i, x), (a, pa) in table.items():
-                for (j, y), (b, pb) in child.items():
-                    k, mass, value = i + j, x + y, a + b
-                    key = k, mass
-                    if promising(k, mass, value, B) and (
-                        key not in merged or value < merged[key][0]
-                    ):
-                        merged[key] = value, (pa, pb, None)
-                for j, (b, pb) in closed.items():
-                    k, value = i + j + 1, a + b
-                    key = k, x
-                    if promising(k, x, value, B) and (
-                        key not in merged or value < merged[key][0]
-                    ):
-                        merged[key] = value, (pa, pb, (c, v))
-            table = (
-                _envelope_squared(merged, q, W, W - B, U)
-                if squared
-                else _pareto_l1(merged, q)
-            )
-        tables[v] = table
+                retain(i + j, x + y, a + b, (pa, pb, None))
+            for j, (b, pb) in closed.items():
+                retain(i + j + 1, x, a + b, (pa, pb, edge))
+        return _lower_envelope(merged, q, W, W - B, U, squared)
+
+    tables, _ = tree.fold(L, initial, merge)
     best = min(
         (
             (a + cost(x), p)
@@ -515,7 +469,7 @@ def _partition(T, q, node_weight, objective):
         }
         scale = lcm(*(w.denominator for w in rational.values()))
         weights = {v: int(w * scale) for v, w in rational.items()}
-    tree = _WindowTree(root, parent, weights)
+    tree = _Tree(root, parent, weights)
     if q == 1:
         cuts = []
     elif q == len(T) or tree.total[root] == 0:
@@ -623,9 +577,10 @@ def min_range_tree_partition(T, q, node_weight=None):
 
     Notes
     -----
-    The algorithm searches windows of integer component weights using a
-    compressed interval dynamic program. Its worst-case running time is
-    pseudo-polynomial in the total weight, hence polynomial for unit weights.
+    A monotone endpoint search uses $O(W+1)$ compressed interval
+    feasibility probes, where $W$ is the total integer node weight.
+    Its worst-case running time is pseudo-polynomial in $W$, hence
+    polynomial for unit weights.
     Large integer weights can nevertheless make the algorithm expensive.
     """
     return _partition(T, q, node_weight, "range")
