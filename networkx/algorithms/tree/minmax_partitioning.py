@@ -23,13 +23,14 @@ def _weight(w):
     return w
 
 
-def _rooted_weights(T, node_weight, edge_weight):
+def _rooted_weights(T, node_weight, edge_weight, *, exact=False):
     """Root `T` at an arbitrary node and read its weights.
 
     Returns ``(root, parent, node_w, edge_w)``.  `parent` maps every non-root
     node to its parent, in BFS order, so iterating it in reverse visits
     children before parents.  `node_w` maps every node to its weight and
     `edge_w` maps every non-root node to the weight of the edge to its parent.
+    With `exact=True`, preserve validated real weights without float conversion.
     """
     if node_weight is not None and edge_weight is not None:
         raise nx.NetworkXError("Specify at most one of node_weight and edge_weight")
@@ -44,7 +45,7 @@ def _rooted_weights(T, node_weight, edge_weight):
     else:
         return root, parent, dict.fromkeys(T, 1), dict.fromkeys(parent, 0)
 
-    if not all(isinstance(w, int) for w in weights.values()):
+    if not exact and not all(isinstance(w, int) for w in weights.values()):
         try:
             weights = {v: float(w) for v, w in weights.items()}
             math.fsum(weights.values())
