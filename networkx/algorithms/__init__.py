@@ -132,4 +132,5 @@ from networkx.algorithms.tree.mst import *
 from networkx.algorithms.tree.operations import *
 from networkx.algorithms.tree.recognition import *
 from networkx.algorithms.tree.minmax_partitioning import *
+from networkx.algorithms.tree.equipartition import *
 from networkx.algorithms.tournament import is_tournament
