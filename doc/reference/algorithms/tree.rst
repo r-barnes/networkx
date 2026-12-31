@@ -94,10 +94,10 @@ Partitioning
 .. autosummary::
    :toctree: generated/
 
-   min_max_absolute_deviation_tree_partition
+   min_max_abs_dev_tree_partition
    min_range_tree_partition
-   min_total_absolute_deviation_tree_partition
-   min_sum_squared_deviation_tree_partition
+   min_total_abs_dev_tree_partition
+   min_sum_squared_dev_tree_partition
 
 Exceptions
 ----------

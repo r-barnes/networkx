@@ -17,10 +17,10 @@ from networkx.algorithms.tree.minmax_partitioning import (
 )
 
 __all__ = [
-    "min_max_absolute_deviation_tree_partition",
+    "min_max_abs_dev_tree_partition",
     "min_range_tree_partition",
-    "min_total_absolute_deviation_tree_partition",
-    "min_sum_squared_deviation_tree_partition",
+    "min_total_abs_dev_tree_partition",
+    "min_sum_squared_dev_tree_partition",
 ]
 
 
@@ -490,7 +490,7 @@ def _partition(T, q, node_weight, objective):
 @nx.utils.not_implemented_for("directed")
 @nx.utils.not_implemented_for("multigraph")
 @nx._dispatchable(graphs="T", node_attrs={"node_weight": 1})
-def min_max_absolute_deviation_tree_partition(T, q, node_weight=None):
+def min_max_abs_dev_tree_partition(T, q, node_weight=None):
     """Partition a tree into connected parts minimizing the largest absolute deviation.
 
     Deviations are measured from the total node weight divided by `q`.
@@ -589,7 +589,7 @@ def min_range_tree_partition(T, q, node_weight=None):
 @nx.utils.not_implemented_for("directed")
 @nx.utils.not_implemented_for("multigraph")
 @nx._dispatchable(graphs="T", node_attrs={"node_weight": 1})
-def min_total_absolute_deviation_tree_partition(T, q, node_weight=None):
+def min_total_abs_dev_tree_partition(T, q, node_weight=None):
     """Partition a tree into connected parts minimizing the sum of absolute deviations.
 
     Deviations are measured from the total node weight divided by `q`.
@@ -639,7 +639,7 @@ def min_total_absolute_deviation_tree_partition(T, q, node_weight=None):
 @nx.utils.not_implemented_for("directed")
 @nx.utils.not_implemented_for("multigraph")
 @nx._dispatchable(graphs="T", node_attrs={"node_weight": 1})
-def min_sum_squared_deviation_tree_partition(T, q, node_weight=None):
+def min_sum_squared_dev_tree_partition(T, q, node_weight=None):
     """Partition a tree into connected parts minimizing the sum of squared deviations.
 
     Deviations are measured from the total node weight divided by `q`.

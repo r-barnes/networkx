@@ -19,11 +19,11 @@ def deviations(parts):
 
 
 objectives = [
-    (nx.min_max_absolute_deviation_tree_partition, lambda p: max(deviations(p))),
+    (nx.min_max_abs_dev_tree_partition, lambda p: max(deviations(p))),
     (nx.min_range_tree_partition, lambda p: max(p) - min(p)),
-    (nx.min_total_absolute_deviation_tree_partition, lambda p: sum(deviations(p))),
+    (nx.min_total_abs_dev_tree_partition, lambda p: sum(deviations(p))),
     (
-        nx.min_sum_squared_deviation_tree_partition,
+        nx.min_sum_squared_dev_tree_partition,
         lambda p: sum(d * d for d in deviations(p)),
     ),
 ]
