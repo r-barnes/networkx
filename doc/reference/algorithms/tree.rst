@@ -90,6 +90,15 @@ Partitioning
    min_max_tree_partition
    max_min_tree_partition
 
+.. automodule:: networkx.algorithms.tree.equipartition
+.. autosummary::
+   :toctree: generated/
+
+   min_max_abs_dev_tree_partition
+   min_range_tree_partition
+   min_total_abs_dev_tree_partition
+   min_sum_squared_dev_tree_partition
+
 Exceptions
 ----------
 .. automodule:: networkx.algorithms.tree.coding

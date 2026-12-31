@@ -23,13 +23,14 @@ def _weight(w):
     return w
 
 
-def _rooted_weights(T, node_weight, edge_weight):
+def _rooted_weights(T, node_weight, edge_weight, *, exact=False):
     """Root `T` at an arbitrary node and read its weights.
 
     Returns ``(root, parent, node_w, edge_w)``.  `parent` maps every non-root
     node to its parent, in BFS order, so iterating it in reverse visits
     children before parents.  `node_w` maps every node to its weight and
     `edge_w` maps every non-root node to the weight of the edge to its parent.
+    With `exact=True`, preserve validated real weights without float conversion.
     """
     if node_weight is not None and edge_weight is not None:
         raise nx.NetworkXError("Specify at most one of node_weight and edge_weight")
@@ -44,7 +45,7 @@ def _rooted_weights(T, node_weight, edge_weight):
     else:
         return root, parent, dict.fromkeys(T, 1), dict.fromkeys(parent, 0)
 
-    if not all(isinstance(w, int) for w in weights.values()):
+    if not exact and not all(isinstance(w, int) for w in weights.values()):
         try:
             weights = {v: float(w) for v, w in weights.items()}
             math.fsum(weights.values())
@@ -110,6 +111,73 @@ def _validate_q(T, q):
         raise nx.NetworkXError("q must be an integer")
     if not 1 <= q <= len(T):
         raise nx.NetworkXError(f"q must satisfy 1 <= q <= {len(T)}, got {q}")
+
+
+def _children(root, parent):
+    """Children in breadth-first order (root first)."""
+    children = {root: []}
+    for v, u in parent.items():
+        children[u].append(v)
+        children[v] = []
+    return children
+
+
+def _extend_cuts(parent, cuts, q):
+    # Splitting parts further cannot increase the maximum weight.
+    cut = set(cuts)
+    cuts.extend(
+        itertools.islice((e for e in parent.items() if e not in cut), q - 1 - len(cuts))
+    )
+    return cuts
+
+
+def _minmax_probe(root, children, node_w, edge_w, q, threshold, total=None):
+    """Greedy upper-bound oracle, optionally skipping subtrees that fit."""
+    if total is None:
+        order = children
+    else:
+        order = [root]
+        for v in order:
+            order.extend(c for c in children[v] if total[c] > threshold)
+    part = {}
+    cuts = []
+    rejected = math.inf
+    for v in reversed(order):
+        cs = children[v]
+        if total is not None:
+            for c in cs:
+                if c not in part:
+                    part[c] = total[c]
+        w = node_w[v]
+        for c in sorted(cs, key=lambda c: part[c] + edge_w.get(c, 0)):
+            merged = w + (part[c] + edge_w.get(c, 0))
+            if merged <= threshold:
+                w = merged
+            else:
+                cuts.append((c, v))
+                rejected = min(rejected, merged)
+        part[v] = w
+    if len(cuts) < q:
+        return cuts, max([part[root], *(part[c] for c, _ in cuts)])
+    return None, rejected
+
+
+def _maxmin_probe(parent, node_w, edge_w, q, threshold):
+    """Greedy lower-bound oracle."""
+    part = dict(node_w)
+    cuts = []
+    for v, u in reversed(parent.items()):
+        if part[v] >= threshold:
+            cuts.append((v, u))
+        else:
+            part[u] += part[v] + edge_w.get(v, 0)
+            if part[u] == math.inf:
+                raise nx.NetworkXError("total tree weight overflowed")
+    heavy = [w for w in part.values() if w >= threshold]
+    if len(heavy) >= q:
+        return cuts, min(heavy)
+    # Lowering the threshold above every light subtree preserves all cuts.
+    return None, max((w for w in part.values() if w < threshold), default=0)
 
 
 # The dict forms tell backends that a missing weight attribute defaults to 1.
@@ -207,41 +275,16 @@ def min_max_tree_partition(T, q, node_weight=None, edge_weight=None):
     root, parent, node_w, edge_w = _rooted_weights(T, node_weight, edge_weight)
     _validate_q(T, q)
 
-    order = [*reversed(parent), root]  # children before parents
-    children = {v: [] for v in T}
-    for v, u in parent.items():
-        children[u].append(v)
+    children = _children(root, parent)
 
     def probe(threshold):
-        part = {}  # weight of the part hanging from each node
-        load = {}  # what merging that part would add to the parent's part
-        cuts = []
-        rejected = math.inf  # smallest merged weight that did not fit
-        for v in order:
-            w = node_w[v]
-            for c in sorted(children[v], key=load.__getitem__):
-                if w + load[c] <= threshold:
-                    w += load[c]
-                else:
-                    cuts.append((c, v))
-                    rejected = min(rejected, w + load[c])
-            part[v] = w
-            load[v] = w + edge_w.get(v, 0)
-        if len(cuts) < q:
-            return cuts, max([part[root], *(part[c] for c, _ in cuts)])
-        # Raising the threshold to any value in [threshold, rejected)
-        # leaves every merge and cut unchanged.
-        return None, rejected
+        return _minmax_probe(root, children, node_w, edge_w, q, threshold)
 
-    # The whole tree is one feasible part; no part is lighter than a node.
     cuts, whole = probe(math.inf)
     if whole == math.inf:
         raise nx.NetworkXError("total tree weight overflowed")
     cuts = _search(probe, cuts, whole, max(node_w.values()))
-    # Splitting parts further cannot make the heaviest part heavier.
-    cut = set(cuts)
-    uncut = (e for e in parent.items() if e not in cut)
-    cuts.extend(itertools.islice(uncut, q - 1 - len(cuts)))
+    _extend_cuts(parent, cuts, q)
     return _sorted_parts(T, cuts, parent, node_w, edge_w, reverse=True)
 
 
@@ -340,22 +383,7 @@ def max_min_tree_partition(T, q, node_weight=None, edge_weight=None):
     _validate_q(T, q)
 
     def probe(threshold):
-        part = dict(node_w)  # weight of the part hanging from each node
-        cuts = []
-        for v, u in reversed(parent.items()):
-            if part[v] >= threshold:
-                cuts.append((v, u))
-            else:
-                part[u] += part[v] + edge_w[v]
-                if part[u] == math.inf:
-                    raise nx.NetworkXError("total tree weight overflowed")
-        # Exactly the cut-off subtrees, and the root's part if heavy enough.
-        heavy = [w for w in part.values() if w >= threshold]
-        if len(heavy) >= q:
-            return cuts, min(heavy)
-        # Lowering the threshold preserves every cut and merge as long
-        # as it stays strictly above the heaviest light subtree.
-        return None, max(w for w in part.values() if w < threshold)
+        return _maxmin_probe(parent, node_w, edge_w, q, threshold)
 
     # Cutting every edge is feasible; no part is heavier than the whole tree.
     cuts, lightest = probe(0)
